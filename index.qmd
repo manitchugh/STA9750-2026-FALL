@@ -1,0 +1,37 @@
+---
+title: "Mini_Project_00"
+---
+## Manit Chugh: An Introduction
+
+My name is Manit Chugh, and I'm an Economics, Statistics, and Data Science student at Baruch Zicklin. 
+I'm looking to enter the legal field, and I came to Baruch to understand how modern economic and statistical work is actually computed. I became interested in data science in the final year of my undergraduate degree and saw its importance firsthand through several financial internships. R, Python, Excel, and Stata are the working languages of quantitative finance, and understanding them lets me interrogate models rather than defer to the experts who built them. Developing a deeper understanding of data — and of how it is processed and modeled — is one of the primary goals that led me to pursue this MS. My liberal arts background gave me strong economic intuition but left me wanting more quantitative depth, and I took my gap year to close that distance on my own terms. The QMM lets me push that further and become a lawyer who can meet the quantitative evidence that securities litigation or regulatory firms increasingly turn to, with the modeling fluency to engage it directly rather than take it on faith.
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+if(!require("leaflet")){
+    options(repos=c(CRAN="https://cloud.r-project.org"))
+    install.packages("leaflet")
+    stopifnot(require("leaflet"))
+}
+
+baruch_longitude <- -73.98333
+baruch_latitude  <- +40.74028
+
+leaflet() |>
+  addTiles() |>
+  setView(baruch_longitude, baruch_latitude, zoom=17) |>
+  addPopups(baruch_longitude, baruch_latitude, 
+            "I am a Master's student at <b>Baruch College</b>!")
+```
+
+
+
+```{r}
+#| include: false
+1+1
+```
+--------------
+Last Updated: `r format(Sys.time(), "%A %m %d, %Y at %H:%M%p")`
