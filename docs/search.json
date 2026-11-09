@@ -1,0 +1,128 @@
+[
+  {
+    "objectID": "mp02.html",
+    "href": "mp02.html",
+    "title": "MP_02",
+    "section": "",
+    "text": "library(tidyverse)\nlibrary(httr2)\nlibrary(rvest)\nlibrary(readxl)\nlibrary(fs)\nlibrary(gt)\nlibrary(scales)\nget_eia_sep &lt;- function(state, abbr){\n    library(tidyverse)\n    library(stringr)\n    library(httr2)\n    library(rvest)\n    library(fs)\n  \n    state_formatted &lt;- str_to_lower(state) |&gt; str_replace_all(\"\\\\s\", \"\")\n    \n    dir_name &lt;- fs::path(\"data\", \"mp02\")\n    file_name &lt;- fs::path(dir_name, state_formatted)\n    \n    fs::dir_create(dir_name, recurse=TRUE)\n    \n    if(!fs::file_exists(file_name)){\n        BASE_URL &lt;- \"https://www.eia.gov\"\n        RESPONSE &lt;- request(BASE_URL) |&gt; \n          req_url_path(\"electricity\", \n                       \"state\", \n                       state_formatted) |&gt;\n          req_headers(\n            `User-Agent` = \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:149.0) Gecko/20100101 Firefox/149.0\"\n            ) |&gt;   \n          req_retry(\n                max_tries = 4, \n          ) |&gt;\n          req_perform(file_name)\n    \n       resp_check_status(RESPONSE)\n    }\n    \n    TABLE &lt;- read_html(file_name) |&gt; \n        html_element(\"table\") |&gt; \n        html_table() |&gt;\n        mutate(Item = str_to_lower(Item))\n        \n        if(\"U.S. rank\" %in% colnames(TABLE)){\n        TABLE &lt;- TABLE |&gt; rename(Rank = `U.S. rank`)\n    }\n    \n    CO2_MWh &lt;- TABLE |&gt; \n        filter(Item == \"carbon dioxide (lbs/mwh)\") |&gt;\n        pull(Value) |&gt; \n        str_replace_all(\",\", \"\") |&gt;\n        as.numeric()\n    \n    PRIMARY &lt;- TABLE |&gt; \n        filter(Item == \"primary energy source\") |&gt; \n        pull(Rank)\n    \n    RATE &lt;- TABLE |&gt;\n        filter(Item == \"average retail price (cents/kwh)\") |&gt;\n        pull(Value) |&gt;\n        as.numeric()\n    \n    GENERATION_MWh &lt;- TABLE |&gt;\n        filter(Item == \"net generation (megawatthours)\") |&gt;\n        pull(Value) |&gt;\n        str_replace_all(\",\", \"\") |&gt;\n        as.numeric()\n    \n    data.frame(CO2_MWh               = CO2_MWh, \n               primary_source        = PRIMARY,\n               electricity_price_MWh = RATE * 10, # / 100 cents to dollars &\n               # * 1000 kWh to MWH \n               generation_MWh        = GENERATION_MWh, \n               state                 = state, \n               abbreviation          = abbr\n    )\n}\n\nEIA_FILE &lt;- \"data/mp02/eia_sep.rds\"\nif (fs::file_exists(EIA_FILE)) {\n  EIA_SEP_REPORT &lt;- readRDS(EIA_FILE)        # use cached copy (EIA blocks repeat downloads)\n} else {\n  EIA_SEP_REPORT &lt;- map2(state.name, state.abb, get_eia_sep) |&gt; list_rbind()\n  saveRDS(EIA_SEP_REPORT, EIA_FILE)\n}\n\nload_ntd_energy &lt;- function(){\n  library(readxl)\n  library(httr2)\n  library(tidyverse)\n  library(fs)\n  \n  # Create 'data/mp02' directory if not already present\n  DATA_DIR &lt;- fs::path(\"data\", \"mp02\")\n  fs::dir_create(DATA_DIR, recurse=TRUE)\n\n  NTD_ENERGY_FILE &lt;- fs::path(DATA_DIR, \"2025_ntd_energy.xlsx\")\n\n  if(!fs::file_exists(NTD_ENERGY_FILE)){\n    library(httr2)\n  \n    request(\"https://www.transit.dot.gov/\") |&gt;\n      req_url_path(\"sites\",\n                   \"fta.dot.gov\",\n                   \"files\",\n                   \"2026-09\",\n                   \"2025 Energy Consumption_260806.xlsx\") |&gt; \n      req_headers(\n        `User-Agent` = \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:149.0) Gecko/20100101 Firefox/149.0\") |&gt; \n      req_perform(NTD_ENERGY_FILE)\n  }\n  \n  if(file.info(NTD_ENERGY_FILE)$size &lt; 1e4){\n        cat(\"I was unable to download the NTD Energy File. Please try again.\\n\")\n        stop(\"Download failed. Please delete the corrupted file by running `unlink('data/mp02/2025_ntd_energy.xlsx')` and try again.\")\n    }\n\n  to_numeric_fill_0 &lt;- function(x){\n    x &lt;- if_else(x == \"-\", NA, x)\n    replace_na(as.numeric(x), 0)\n  }\n\n  read_excel(NTD_ENERGY_FILE) |&gt; \n    select(-c(`Reporter Type`, \n              `Reporting Module`, \n              `Gallons of Other Fuel`, \n              `Other Fuel Description`)) |&gt;\n    mutate(across(-c(`Agency Name`, \n                     `Mode`,\n                     `TOS`), \n                  to_numeric_fill_0)) |&gt;\n    group_by(`NTD ID`, `Mode`, `Agency Name`) |&gt;\n    summarize(across(where(is.numeric), sum), \n              .groups = \"keep\") |&gt;\n    mutate(ENERGY = sum(c_across(c(where(is.numeric))))) |&gt;\n    filter(ENERGY &gt; 0) |&gt;\n    select(-ENERGY) |&gt;\n    ungroup()\n}\n\n\nNTD_ENERGY &lt;- load_ntd_energy()\n\nWarning: There was 1 warning in `mutate()`.\nℹ In argument: `across(-c(`Agency Name`, Mode, TOS), to_numeric_fill_0)`.\nCaused by warning in `replace_na()`:\n! NAs introduced by coercion\n\nload_ntd_service &lt;- function(){\n  library(httr2)\n  library(tidyverse)\n  library(fs)\n  \n  # Create 'data/mp02' directory if not already present\n  DATA_DIR &lt;- fs::path(\"data\", \"mp02\")\n  fs::dir_create(DATA_DIR, recurse=TRUE)\n\n  NTD_SERVICE_FILE &lt;- fs::path(DATA_DIR, \"2025_ntd_service.csv\")\n\n  if(!fs::file_exists(NTD_SERVICE_FILE)){\n    library(httr2)\n  \n    request(\"https://data.transportation.gov/resource/4fir-qbim.csv\") |&gt;\n      req_url_query(`$query`=paste(\n        \"SELECT  `_5_digit_ntd_id` AS `NTD_ID`\", \n        \"`max_agency` AS `AGENCY`\",\n        \"`max_reporter_type` AS `reporter_type`\",\n        \"`max_organization_type` AS `organization_type`\",\n        \"`max_city` AS `city`\",\n        \"`max_state` AS `state`\",\n        \"`mode`\",\n        \"`type_of_service`\",\n        \"`max_primary_uza_code` as `uza_code`\",\n        \"`max_primary_uza_name` as `uza_name`\",\n        \"`max_primary_uza_area_sq_miles` as `uza_sq_miles`\",\n        \"`max_primary_uza_population` as `uza_population`\",\n        \"`max_service_area_sq_miles` as `service_area_sq_miles`\",\n        \"`max_service_area_population` as `service_area_population`\",\n        \"`questionable_record` as `flagged_likely_inaccurate`\",\n        \"`sum_unlinked_passenger_trips_upt` as `total_upt`\",\n        \"`sum_passenger_miles` WHERE caseless_one_of(`report_year`, '2025') limit 50000\", \n        sep=\",\")) |&gt;\n      req_headers(\n        `User-Agent` = \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:149.0) Gecko/20100101 Firefox/149.0\") |&gt; \n      req_perform(NTD_SERVICE_FILE)\n  }\n  \n  if(file.info(NTD_SERVICE_FILE)$size &lt; 1e4){\n        cat(\"I was unable to download the NTD Service File. Please try again.\\n\")\n        stop(\"Download failed. Please delete the corrupted file by running `unlink('data/mp02/2025_ntd_service.xlsx')` and try again.\")\n    }\n\n  read_csv(NTD_SERVICE_FILE) |&gt;\n    mutate(flagged_likely_inaccurate = !is.na(flagged_likely_inaccurate))\n}\n\nNTD_SERVICE &lt;- load_ntd_service()\n\nRows: 3762 Columns: 17\n── Column specification ────────────────────────────────────────────────────────\nDelimiter: \",\"\nchr (11): NTD_ID, AGENCY, reporter_type, organization_type, city, state, mod...\ndbl  (6): uza_sq_miles, uza_population, service_area_sq_miles, service_area_...\n\nℹ Use `spec()` to retrieve the full column specification for this data.\nℹ Specify the column types or set `show_col_types = FALSE` to quiet this message."
+  },
+  {
+    "objectID": "mp02.html#a.1-most-expensive-electricity",
+    "href": "mp02.html#a.1-most-expensive-electricity",
+    "title": "MP_02",
+    "section": "3A.1; Most Expensive Electricity",
+    "text": "3A.1; Most Expensive Electricity\n\nEIA_SEP_REPORT |&gt;\n  slice_max(electricity_price_MWh, n = 5) |&gt;\n  ggplot(aes(x = reorder(state, electricity_price_MWh), y = electricity_price_MWh)) +\n  geom_col(fill = \"steelblue\") +\n  geom_text(aes(label = dollar(electricity_price_MWh, accuracy = 1)),\n            hjust = 1.15, color = \"white\", size = 5) +\n  coord_flip() +\n  scale_y_continuous(labels = label_dollar()) +\n  labs(title = \"Five States with the Most Expensive Retail Electricity\",\n       x = NULL, y = \"Average retail price ($ per MWh)\",\n       caption = \"Source: EIA State Electricity Profiles\") +\n  theme_minimal(base_size = 14)\n\n\n\n\n\n\n\n\n3 Hawaii has the most expensive Electricity by about $110 from second place, which is California. This is likely due to their use of petroleum, which isn’t used by any other state on the file. The remaining 4 are powered by Natural Gas indicating it’s likely one of the more expensive sources."
+  },
+  {
+    "objectID": "mp02.html#a.2-dirtiest-electricity-mix",
+    "href": "mp02.html#a.2-dirtiest-electricity-mix",
+    "title": "MP_02",
+    "section": "3A.2; Dirtiest Electricity Mix",
+    "text": "3A.2; Dirtiest Electricity Mix\n\nEIA_SEP_REPORT |&gt;\n  slice_max(CO2_MWh, n = 5) |&gt;\n  select(state, CO2_MWh, primary_source) |&gt;\n  gt() |&gt;\n  tab_header(title = \"Five States with the Most CO2-Intensive Electricity\") |&gt;\n  cols_label(state = \"State\", CO2_MWh = \"lbs CO2 per MWh\",\n             primary_source = \"Primary Source\") |&gt;\n  fmt_number(CO2_MWh, decimals = 0) |&gt;\n  tab_source_note(\"Source: EIA State Electricity Profiles\")\n\n\n\n\n\n\n\nFive States with the Most CO2-Intensive Electricity\n\n\nState\nlbs CO2 per MWh\nPrimary Source\n\n\n\n\nWest Virginia\n1,912\nCoal\n\n\nKentucky\n1,744\nCoal\n\n\nWyoming\n1,724\nCoal\n\n\nMissouri\n1,456\nCoal\n\n\nHawaii\n1,426\nPetroleum\n\n\n\nSource: EIA State Electricity Profiles\n\n\n\n\n\n\n\n\n3 West Virginia has the ‘dirtiest’ electricity mix, which is powered by Coal along with the following 3 states. The fifth state has petroleum based primary source."
+  },
+  {
+    "objectID": "mp02.html#a.3-us-average-c02-per-mwh",
+    "href": "mp02.html#a.3-us-average-c02-per-mwh",
+    "title": "MP_02",
+    "section": "3A.3: US Average C02 per MWh",
+    "text": "3A.3: US Average C02 per MWh\n\nus_avg_co2 &lt;- EIA_SEP_REPORT |&gt;\n  summarize(avg = sum(CO2_MWh * generation_MWh) / sum(generation_MWh)) |&gt;\n  pull(avg)\n\n3 The US emits 784.8565 pounds per MWh on average. This was done through weighing each state differently as the electricity produced by a large state such as Texas should probably count for more then a state such as Vermont."
+  },
+  {
+    "objectID": "mp02.html#a.4-rarest-primary-energy-sources",
+    "href": "mp02.html#a.4-rarest-primary-energy-sources",
+    "title": "MP_02",
+    "section": "3a.4: Rarest Primary Energy Sources",
+    "text": "3a.4: Rarest Primary Energy Sources\n\nrare_sources &lt;- EIA_SEP_REPORT |&gt;\n  count(primary_source) |&gt;\n  slice_min(n, n = 3)\n\nEIA_SEP_REPORT |&gt;\n  semi_join(rare_sources, join_by(primary_source)) |&gt;\n  group_by(primary_source) |&gt;\n  summarize(n_states  = n(),\n            states    = paste(sort(state), collapse = \", \"),\n            avg_price = mean(electricity_price_MWh)) |&gt;\n  arrange(n_states) |&gt;\n  gt() |&gt;\n  tab_header(title = \"Least Common Primary Electricity Sources\") |&gt;\n  cols_label(primary_source = \"Primary Source\", n_states = \"# States\",\n             states = \"States\", avg_price = \"Avg. Price ($/MWh)\") |&gt;\n  fmt_currency(avg_price, decimals = 0) |&gt;\n  tab_source_note(\"Source: EIA State Electricity Profiles\")\n\n\n\n\n\n\n\nLeast Common Primary Electricity Sources\n\n\nPrimary Source\n# States\nStates\nAvg. Price ($/MWh)\n\n\n\n\nPetroleum\n1\nHawaii\n$380\n\n\nHydroelectric\n4\nIdaho, Oregon, Vermont, Washington\n$123\n\n\nWind\n4\nIowa, Kansas, New Mexico, South Dakota\n$102\n\n\n\nSource: EIA State Electricity Profiles\n\n\n\n\n\n\n\n\n3 The rarest primary sources, respectively, are petroleum with one state (Hawaii), hydroelectric with 4 states (Idaho, Oregon, Vermont, & Washington), and wind with 4 states (Iowa, Kansas, New Mexico, & South Dakota)."
+  },
+  {
+    "objectID": "mp02.html#a.5-new-york-vs.-texas",
+    "href": "mp02.html#a.5-new-york-vs.-texas",
+    "title": "MP_02",
+    "section": "3a.5: New York vs. Texas",
+    "text": "3a.5: New York vs. Texas\n\nco2_by_state &lt;- EIA_SEP_REPORT |&gt;\n  select(abbreviation, CO2_MWh) |&gt;\n  deframe()\n\ntx_ny_ratio &lt;- unname(co2_by_state[\"TX\"] / co2_by_state[\"NY\"])\n\n3 NY’s energy mix is about 1.53 times clear then Texas."
+  },
+  {
+    "objectID": "mp02.html#b.2-fuel-use-across-us-public-transit",
+    "href": "mp02.html#b.2-fuel-use-across-us-public-transit",
+    "title": "MP_02",
+    "section": "3b.2: Fuel Use Across US Public Transit",
+    "text": "3b.2: Fuel Use Across US Public Transit\n\nfuel_totals &lt;- NTD_ENERGY |&gt;\n  pivot_longer(starts_with(c(\"Gallons\", \"Kilowatt\")),\n               names_to = \"fuel\", values_to = \"amount\") |&gt;\n  group_by(fuel) |&gt;\n  summarize(total = sum(amount, na.rm = TRUE)) |&gt;\n  mutate(unit = if_else(str_detect(fuel, \"Kilowatt\"), \"kWh\", \"Gallons\"),\n         fuel = str_remove(fuel, \"^(Gallons|Kilowatt hours) of \"))\n\ntotal_elec_gwh &lt;- fuel_totals |&gt; filter(unit == \"kWh\") |&gt; pull(total) |&gt; sum() / 1e6\n\nfuel_totals |&gt;\n  filter(unit == \"Gallons\", total &gt; 0) |&gt;\n  ggplot(aes(x = reorder(fuel, total), y = total)) +\n  geom_col(fill = \"darkorange\") +\n  coord_flip() +\n  scale_y_log10(labels = label_comma()) +\n  labs(title = \"Fuel Consumed by US Public Transit, 2025\",\n       subtitle = paste0(\"Plus \", comma(total_elec_gwh), \" GWh of electricity (not shown)\"),\n       x = NULL, y = \"Gallons (log scale)\",\n       caption = \"Source: National Transit Database, 2025 Energy Consumption\") +\n  theme_minimal(base_size = 14)\n\n\n\n\n\n\n\n\n3 Across all US public transit, the most common types of fuel are diesel, compressed natural gas (CNG), and gasoline."
+  },
+  {
+    "objectID": "mp02.html#c.1-busiest-transit-services",
+    "href": "mp02.html#c.1-busiest-transit-services",
+    "title": "MP_02",
+    "section": "3c.1: Busiest Transit Services",
+    "text": "3c.1: Busiest Transit Services\n\nNTD_SERVICE |&gt;\n  group_by(AGENCY, mode) |&gt;\n  summarize(upt = sum(total_upt, na.rm = TRUE), .groups = \"drop\") |&gt;\n  slice_max(upt, n = 5) |&gt;\n  mutate(service = str_wrap(paste0(AGENCY, \" (\", mode, \")\"), 35)) |&gt;\n  ggplot(aes(x = reorder(service, upt), y = upt)) +\n  geom_col(fill = \"seagreen\") +\n  coord_flip() +\n  scale_y_continuous(labels = label_comma(scale = 1e-6, suffix = \"M\")) +\n  labs(title = \"Five Busiest US Transit Services, 2025\",\n       x = NULL, y = \"Unlinked passenger trips (millions)\",\n       caption = \"Source: National Transit Database, 2025 Service by Agency\") +\n  theme_minimal(base_size = 14)"
+  },
+  {
+    "objectID": "mp02.html#c.5-missing-states",
+    "href": "mp02.html#c.5-missing-states",
+    "title": "MP_02",
+    "section": "3c.5: Missing States",
+    "text": "3c.5: Missing States\n\nmissing_states &lt;- tibble(abb = state.abb, name = state.name) |&gt;\n  anti_join(NTD_SERVICE, join_by(abb == state)) |&gt;\n  pull(name)\n\nmissing_states\n\ncharacter(0)"
+  },
+  {
+    "objectID": "mp02.html#greenest-transit-agency",
+    "href": "mp02.html#greenest-transit-agency",
+    "title": "MP_02",
+    "section": "Greenest Transit Agency",
+    "text": "Greenest Transit Agency\n\nThe Greenest Traffic Agency is our most prestigious award given to the most green agency across the United States.\nBy the way Texas, changing your agency logo to green doesn’t help.\nThese statistics are measured with extreme scrutiny by our team of data scientists.\nThey formulate each agency’s C02 per passenger mile, while accounting for fuel and grid electricity.\nIn third place, we have the Port Authority Trans-Hudson Corporation (Yep, tRailways) with 0.146 pounds of carbon per passenger mile. In second place, we have the San Francisco Bart with 0.0639 pounds of carbon per passenger mile.\nAnd, the moment you have all been waiting for.\nThe greenest agency of 2025 is ….\nFrom Portland, Oregon (are we suprised?), the Trimet which is seven times cleaner then the median US agency with a measure of 0.0974 pounds per passenger mile.\nThis can quite easily be attributed to Oregon’s employment of hydro-heavy grid and renewable-diesel buses.\n\n\nshort_name &lt;- function(x) str_trunc(str_replace(x, \".*dba:\\\\s*\", \"\"), 40)\n\n# Greenest Large Agency\nlarge &lt;- AGENCY_EMISSIONS |&gt; filter(size == \"Large\", total_lbs_co2 &gt; 0)\n\nlarge |&gt;\n  slice_min(co2_per_pmt, n = 10) |&gt;\n  mutate(name = short_name(AGENCY),\n         winner = co2_per_pmt == min(co2_per_pmt)) |&gt;\n  ggplot(aes(x = co2_per_pmt, y = reorder(name, -co2_per_pmt), fill = winner)) +\n  geom_col() +\n  geom_vline(xintercept = median(large$co2_per_pmt), linetype = \"dashed\") +\n  annotate(\"text\", x = median(large$co2_per_pmt), y = 1, hjust = -0.05,\n           label = \"Median large agency\", size = 4) +\n  scale_fill_manual(values = c(`TRUE` = \"forestgreen\", `FALSE` = \"grey70\"),\n                    guide = \"none\") +\n  labs(title = \"Greenest Transit Agency\",\n       subtitle = \"Pounds of CO2 per passenger-mile, 10 cleanest large US agencies\",\n       x = \"lbs CO2 per passenger-mile\", y = NULL,\n       caption = \"Sources: National Transit Database (2025); EIA State Electricity Profiles; EIA CO2 coefficients\") +\n  theme_minimal(base_size = 14) +\n  theme(plot.title = element_text(face = \"bold\"))"
+  },
+  {
+    "objectID": "mp02.html#do-better-award",
+    "href": "mp02.html#do-better-award",
+    "title": "MP_02",
+    "section": "“Do Better” Award",
+    "text": "“Do Better” Award\n\nNow, it’s time for the controversial, “Do Better” Award which is awarded to the Agency contributing the most carban per passenger mile.\nThese statistics are measured with extreme scrutiny by the same team of data scientists who formulate our other statistics.\nThey formulate each agency’s C02 per passenger mile, while accounting for fuel and grid electricity.\nThe Agency we believe needs to do much better is….\nGlendale, California’s Beeline Bus and Dial-A-Ride with 3.32 pounds of carbon per passenger mile. This is largely due to their use of vans that have very few passengers when they are employed, meaning they emit more carbon per passenger miles than cars.\nGlendale? With that many emissions, I recommend the city Glen-BAIL on this Agency.\nFor referene, a passenger car emits 0.88 lbs per passenger mile, meaning employing Glendale’s agency is 3.77 times worse than driving.\n\n\n# Worst Of \nmed_large &lt;- AGENCY_EMISSIONS |&gt; filter(size %in% c(\"Medium\", \"Large\"))\n\nmed_large |&gt;\n  slice_max(co2_per_pmt, n = 10) |&gt;\n  mutate(name = short_name(AGENCY),\n         loser = co2_per_pmt == max(co2_per_pmt)) |&gt;\n  ggplot(aes(x = co2_per_pmt, y = reorder(name, co2_per_pmt), fill = loser)) +\n  geom_col() +\n  geom_vline(xintercept = CAR_LBS_PER_MILE, color = \"black\", linewidth = 1) +\n  annotate(\"text\", x = CAR_LBS_PER_MILE, y = 1, hjust = -0.05,\n           label = \"Driving alone\", size = 4) +\n  geom_vline(xintercept = median(med_large$co2_per_pmt), linetype = \"dashed\") +\n  scale_fill_manual(values = c(`TRUE` = \"firebrick\", `FALSE` = \"grey70\"),\n                    guide = \"none\") +\n  labs(title = \"Do Better Award Metrics\",\n       subtitle = \"Highest CO2 per passenger-mile\\nDashed line = median agency\",\n       x = \"lbs CO2 per passenger-mile\", y = NULL,\n       caption = \"Sources: National Transit Database (2025); EIA State Electricity Profiles; EPA (car emissions)\") +\n  theme_minimal(base_size = 14) +\n  theme(plot.title = element_text(face = \"bold\"))"
+  },
+  {
+    "objectID": "mp02.html#methodology",
+    "href": "mp02.html#methodology",
+    "title": "MP_02",
+    "section": "Methodology",
+    "text": "Methodology\n\nMost of our data was sourced from the Energy Information Administration with energy and carbon statistics included. Our service and some energy statistics are from the National Transit Database.\nWe assessed states, primary sources of electricity and energy, carbon emissions, and many other comparable metrics.\nWe removed all tiny agencies with less than 100 thousand trips.\nWe calculated carbon per passenger mile by conjoining the Agency fuel burned with electric usage.\nWe converted electricity employing the state’s EIA grid emissions.\nWe treated R99 renewable diesel as carbon-neutral.\nWe convert biodiesel to 90 percent diesel due to it’s composition."
+  },
+  {
+    "objectID": "mp02.html#we-hope-to-see-even-greater-changes-next-year.-we-thank-you-for-your-support-and-hope-the-next-year-is-green-as-can-be.",
+    "href": "mp02.html#we-hope-to-see-even-greater-changes-next-year.-we-thank-you-for-your-support-and-hope-the-next-year-is-green-as-can-be.",
+    "title": "MP_02",
+    "section": "We hope to see even greater changes next year. We thank you for your support and hope the next year is Green as can be.",
+    "text": "We hope to see even greater changes next year. We thank you for your support and hope the next year is Green as can be.\n\n\n\n\n\n\nNoteAI Usage Statement\n\n\n\n\n\nClaude was used to help write the code in this project, but all non-code text was generated without the use of any Generative AI tools. Additionally, Claude was used to provide additional background information on the topic, such as average passenger car emissions, and to brainstorm ideas for the final open-ended prompt. Additionally, for some reason my git tab disappearred, so I used Claude to bug and reconnect a Repo folder to push and submit."
+  },
+  {
+    "objectID": "mp01.html",
+    "href": "mp01.html",
+    "title": "STA 9750 Submission Material",
+    "section": "",
+    "text": "title: “Mini-Project Placeholder”\n\n\n\nThis is a placeholder for STA9750 Mini-Project 1. Check back soon for more!"
+  },
+  {
+    "objectID": "mp04.html",
+    "href": "mp04.html",
+    "title": "STA 9750 Submission Material",
+    "section": "",
+    "text": "title: “Mini-Project Placeholder”\n\n\n\nThis is a placeholder for STA9750 Mini-Project 4. Check back soon for more!"
+  },
+  {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "Mini_Project_00",
+    "section": "",
+    "text": "My name is Manit Chugh, and I’m an Economics, Statistics, and Data Science student at Baruch Zicklin. I’m looking to enter the legal field, and I came to Baruch to understand how modern economic and statistical work is actually computed. I became interested in data science in the final year of my undergraduate degree and saw its importance firsthand through several financial internships. R, Python, Excel, and Stata are the working languages of quantitative finance, and understanding them lets me interrogate models rather than defer to the experts who built them. Developing a deeper understanding of data — and of how it is processed and modeled — is one of the primary goals that led me to pursue this MS. My liberal arts background gave me strong economic intuition but left me wanting more quantitative depth, and I took my gap year to close that distance on my own terms. The QMM lets me push that further and become a lawyer who can meet the quantitative evidence that securities litigation or regulatory firms increasingly turn to, with the modeling fluency to engage it directly rather than take it on faith.\n\n\n\n\n\n\n\nLast Updated: Monday 11 09, 2026 at 01:48AM"
+  },
+  {
+    "objectID": "index.html#manit-chugh-an-introduction",
+    "href": "index.html#manit-chugh-an-introduction",
+    "title": "Mini_Project_00",
+    "section": "",
+    "text": "My name is Manit Chugh, and I’m an Economics, Statistics, and Data Science student at Baruch Zicklin. I’m looking to enter the legal field, and I came to Baruch to understand how modern economic and statistical work is actually computed. I became interested in data science in the final year of my undergraduate degree and saw its importance firsthand through several financial internships. R, Python, Excel, and Stata are the working languages of quantitative finance, and understanding them lets me interrogate models rather than defer to the experts who built them. Developing a deeper understanding of data — and of how it is processed and modeled — is one of the primary goals that led me to pursue this MS. My liberal arts background gave me strong economic intuition but left me wanting more quantitative depth, and I took my gap year to close that distance on my own terms. The QMM lets me push that further and become a lawyer who can meet the quantitative evidence that securities litigation or regulatory firms increasingly turn to, with the modeling fluency to engage it directly rather than take it on faith.\n\n\n\n\n\n\n\nLast Updated: Monday 11 09, 2026 at 01:48AM"
+  },
+  {
+    "objectID": "mp03.html",
+    "href": "mp03.html",
+    "title": "STA 9750 Submission Material",
+    "section": "",
+    "text": "title: “Mini-Project Placeholder”\n\n\n\nThis is a placeholder for STA9750 Mini-Project 3. Check back soon for more!"
+  }
+]
