@@ -1,7 +1,1001 @@
+---
+title: "Mini-Project #03: Where My People At?"
+format:
+  html:
+    code-fold: true
+    code-tools: true
+    toc: true
+execute:
+  warning: false
+  message: false
+---
 
-  ---
-  title: "Mini-Project Placeholder"
-  ---
-  
-  This is a placeholder for STA9750 Mini-Project 3. Check back soon for more!
-  
+# ***Welcomed by the New Colossus: First Edition***
+
+# **It is my honor to be introducing you to the debut edition of "Welcome by the New Colossus," a new travel publication meant to help us better understand America and the melting pot of communities that have come to represent Americans. My name is Manit Chugh and I'm a freelance writer from Long Island, NY. For this momentous issue, I'd like to discuss one of the largest growing demographics in the USA, Indians and not the Indigenous kind. We will be discussing people from the most populated nation in the world, India, with over 1.4 billion people. In this edition, we will track the areas they tend to reside across the United States and take a microscopic look at the New York City (NYC) demographic.**
+
+*In this project, I did attempt to use the API key but continous Errors and failures led me to use to the ACS summary file instead to complete the assignment.*
+
+## Setup
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(sf)
+library(tigris)
+library(httr2)
+library(gt)
+library(scales)
+library(ggiraph)
+library(patchwork)
+
+theme_set(theme_minimal(base_size = 12))
+fmt_n <- label_comma(accuracy = 1)
+fmt_pct <- label_percent(accuracy = 0.1)
+```
+
+```{r}
+#| label: config
+# ---- EDIT THESE TWO LINES -------------------------------------------------
+# Verify the code at (replace <TABLE>):
+# https://api.census.gov/data/2024/acs/acs5/groups/<TABLE>.html
+# (B04006 = European/Caribbean/African ancestry, B02018 = Asian groups,
+#  B03001 = Hispanic/Latino origin). Use the Name column without E/EA/M.
+group_name <- "Asian Indian" # appears in titles as "Indian-American"
+group_var <- "B02018_021" # Indian ancestry (instructor's example code)
+# ----------------------------------------------------------------------------
+
+stopifnot("Set group_var in the config chunk" = !str_detect(group_var, "X"))
+
+group_table <- str_extract(group_var, "^[^_]+")
+acs_year <- 2024
+data_dir <- file.path("data", "mp03")
+nyc_cbsa <- "35620" # New York-Newark-Jersey City metro area
+nyc_counties <- c("005", "047", "061", "081", "085")
+src_acs <- "Source: US Census Bureau, ACS 2020-2024 5-year estimates."
+src_nyc <- paste(src_acs, "NYC DCP PLUTO and 2020 NTA boundaries.")
+
+dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
+```
+
+```{r}
+#| label: helpers
+# File caching: read the local copy if present, otherwise fetch it, save it,
+# and read the saved copy, so every run uses the same on-disk data.
+cache_csv <- function(path, fetch, ...) {
+  if (!file.exists(path)) {
+    write_csv(fetch(), path)
+  }
+  read_csv(path, show_col_types = FALSE, ...)
+}
+
+cache_sf <- function(path, fetch) {
+  if (!file.exists(path)) {
+    write_sf(fetch(), path)
+  }
+  read_sf(path)
+}
+
+# Consistent table styling used for every table in the report
+pretty_gt <- function(df, title, subtitle = NULL, source = src_nyc) {
+  gt(df) |>
+    tab_header(title = title, subtitle = subtitle) |>
+    tab_source_note(source) |>
+    opt_row_striping() |>
+    tab_options(
+      heading.align = "left",
+      column_labels.font.weight = "bold",
+      table.font.size = px(14)
+    )
+}
+```
+
+## Data Acquisition
+
+```{r}
+#| label: census-files
+# tidycensus::get_acs() needs a Census API key, and the Census key-activation
+# service rejected every key requested for this project ("unknown key"). The
+# Census API now refuses all keyless requests, so ACS data come instead from
+# the official ACS Summary File: one pipe-delimited file per table covering
+# every published geography. Each file is downloaded once and cached in
+# data/mp03/. Boundaries come from tigris, which needs no key.
+sf_url <- paste0(
+  "https://www2.census.gov/programs-surveys/acs/summary_file/",
+  acs_year, "/table-based-SF/"
+)
+sf_data_dir <- "data/5YRData/"
+sf_doc_dir <- "documentation/"
+
+# Download a Summary File file into data_dir unless it is already cached
+get_sf_file <- function(file, subdir) {
+  path <- file.path(data_dir, file)
+  if (!file.exists(path)) {
+    options(timeout = max(1800, getOption("timeout"))) # large files
+    download.file(paste0(sf_url, subdir, file), path, mode = "wb")
+  }
+  path
+}
+
+# Census marks unavailable values with large negative codes
+# (e.g. -666666666); convert them to NA as tidycensus does
+clean_num <- function(x) if_else(x <= -222222222, NA_real_, x)
+
+# Read selected columns of one ACS table, e.g. "B04006". Column names are
+# matched case-insensitively and the ID column is renamed to GEO_ID, so small
+# naming differences in the Census files do not break the code.
+read_acs_cols <- function(table, cols = NULL) {
+  path <- get_sf_file(
+    paste0("acsdt5y", acs_year, "-", tolower(table), ".dat"),
+    sf_data_dir
+  )
+  header <- names(read_delim(path,
+    delim = "|", n_max = 0,
+    show_col_types = FALSE
+  ))
+  id_col <- header[str_detect(header, regex("^geo_?id$", ignore_case = TRUE))]
+  keep <- if (is.null(cols)) {
+    setdiff(header, id_col)
+  } else {
+    header[toupper(header) %in% toupper(cols)]
+  }
+  if (length(id_col) != 1 || length(keep) == 0) {
+    stop(
+      "Unexpected columns in ", basename(path), ": ",
+      paste(head(header, 6), collapse = ", ")
+    )
+  }
+
+  read_delim(
+    path,
+    delim = "|",
+    col_select = all_of(c(id_col, keep)),
+    col_types = cols(.default = "c"),
+    show_col_types = FALSE
+  ) |>
+    rename(GEO_ID = all_of(id_col)) |>
+    rename_with(toupper, -GEO_ID) |>
+    mutate(GEO_ID = toupper(GEO_ID)) |>
+    mutate(across(-GEO_ID, \(x) clean_num(as.numeric(x))))
+}
+
+# Area names for every GEO_ID
+geo_names <- read_delim(
+  get_sf_file(paste0("Geos", acs_year, "5YR.txt"), sf_doc_dir),
+  delim = "|",
+  col_types = cols(.default = "c")
+) |>
+  rename_with(toupper) |>
+  rename(GEO_ID = matches("^GEO_?ID$")) |>
+  mutate(GEO_ID = toupper(GEO_ID)) |>
+  select(GEO_ID, NAME)
+
+# GEO_ID patterns (summary level + "US" + FIPS code)
+geo_us <- "^0100000US$"
+geo_cbsa <- "^310.{4}US"
+geo_nyc_tract <- "^140.{4}US36(005|047|061|081|085)"
+
+# Equivalent of get_acs(output = "wide"): GEOID, NAME, <name>E, <name>M
+acs_wide <- function(vars, geo_pattern) {
+  map2(vars, names(vars), function(code, nm) {
+    tbl <- str_extract(code, "^[^_]+")
+    line <- str_extract(code, "\\d+$")
+    est <- paste0(tbl, "_E", line)
+    moe <- paste0(tbl, "_M", line)
+    read_acs_cols(tbl, c(est, moe)) |>
+      filter(str_detect(GEO_ID, geo_pattern)) |>
+      rename(
+        !!paste0(nm, "E") := all_of(est),
+        !!paste0(nm, "M") := all_of(moe)
+      )
+  }) |>
+    reduce(full_join, by = "GEO_ID") |>
+    left_join(geo_names, by = "GEO_ID") |>
+    mutate(GEOID = str_remove(GEO_ID, "^.*US"), .before = 1) |>
+    select(-GEO_ID) |>
+    relocate(NAME, .after = GEOID)
+}
+
+# Equivalent of get_acs(table = ...): one row per area x variable
+acs_table_long <- function(table, geo_pattern) {
+  read_acs_cols(table) |>
+    filter(str_detect(GEO_ID, geo_pattern)) |>
+    select(GEO_ID, matches("_E\\d+$")) |>
+    pivot_longer(-GEO_ID, names_to = "variable", values_to = "estimate") |>
+    left_join(geo_names, by = "GEO_ID") |>
+    mutate(
+      GEOID = str_remove(GEO_ID, "^.*US"),
+      variable = str_replace(variable, "_E", "_")
+    ) |>
+    select(GEOID, NAME, variable, estimate)
+}
+```
+
+## Task 1: CBSA population breakdown
+
+```{r}
+#| label: task1-cbsa
+# Cache file names include the variable code, so switching groups
+# automatically triggers a fresh build instead of reusing stale data.
+cbsa_pop <- cache_sf(
+  file.path(data_dir, paste0("cbsa_", group_var, ".shp")),
+  function() {
+    core_based_statistical_areas(cb = TRUE, year = acs_year) |>
+      select(GEOID) |>
+      inner_join(
+        acs_wide(c(total = "B01003_001", group = group_var), geo_cbsa),
+        by = "GEOID"
+      )
+  }
+)
+
+metros <- cbsa_pop |>
+  st_drop_geometry() |>
+  filter(str_detect(NAME, "Metro Area")) |>
+  mutate(share = groupE / totalE)
+```
+
+## Task 2: NYC tract population breakdown
+
+```{r}
+#| label: task2-tracts
+# Median household income (B19013) and foreign-born population (B05012) are
+# pulled here for Extra Credit #02.
+tract_vars <- c(
+  total = "B01003_001",
+  group = group_var,
+  med_inc = "B19013_001",
+  fborn = "B05012_003"
+)
+
+nyc_tracts <- cache_sf(
+  file.path(data_dir, paste0("nyc_tracts_", group_var, ".shp")),
+  function() {
+    tracts(state = "NY", county = nyc_counties, cb = TRUE, year = acs_year) |>
+      select(GEOID) |>
+      inner_join(acs_wide(tract_vars, geo_nyc_tract), by = "GEOID")
+  }
+)
+```
+
+```{r}
+#| label: other-acs
+# US-wide denominator (Q6) and the full ancestry table for every CBSA (Q5)
+us_group <- cache_csv(
+  file.path(data_dir, paste0("us_", group_var, ".csv")),
+  function() acs_wide(c(total = "B01003_001", group = group_var), geo_us),
+  col_types = cols(GEOID = "c")
+)
+us_group_total <- us_group$groupE
+
+cbsa_table <- cache_csv(
+  file.path(data_dir, paste0("cbsa_table_", group_table, ".csv")),
+  function() acs_table_long(group_table, geo_cbsa),
+  col_types = cols(GEOID = "c")
+)
+
+# Official line labels for every table (name, label, indent level, title)
+acs_labels <- read_delim(
+  get_sf_file(paste0("ACS", acs_year, "5YR_Table_Shells.txt"), sf_doc_dir),
+  delim = "|",
+  col_types = cols(.default = "c")
+) |>
+  select(
+    name = matches("Unique"),
+    label = matches("^Label"),
+    indent = matches("Indent"),
+    concept = matches("Title")
+  ) |>
+  mutate(indent = as.integer(indent))
+```
+
+```{r}
+#| label: verify-vars
+# Sanity check: print the official Census label for every variable used
+acs_labels |>
+  filter(name %in% c("B01003_001", group_var, "B19013_001", "B05012_003")) |>
+  select(Variable = name, Label = label, Table = concept) |>
+  pretty_gt("ACS variables used in this report", source = src_acs)
+```
+
+## Task 3: NYC Neighborhood Tabulation Areas
+
+```{r}
+#| label: task3-nta
+# If the download 404s: open the DCP NTA page, right-click the first
+# "Download Files" button under 2020 NTAs, copy the link, and paste it here.
+nta_url <- "https://s-media.nyc.gov/agencies/dcp/assets/files/zip/data-tools/bytes/neighborhood-tabulation-areas/nynta2020_26d.zip"
+
+load_nyc_nta <- function(url = nta_url, dir = data_dir) {
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  zip_path <- file.path(dir, basename(url))
+  unzip_dir <- file.path(dir, "nta")
+
+  if (!file.exists(zip_path)) {
+    download.file(url, zip_path, mode = "wb")
+  }
+  if (!dir.exists(unzip_dir)) {
+    unzip(zip_path, exdir = unzip_dir)
+  }
+
+  shp <- list.files(
+    unzip_dir,
+    pattern = "\\.shp$", recursive = TRUE, full.names = TRUE
+  )
+  stopifnot("Expected exactly one .shp in the NTA zip" = length(shp) == 1)
+
+  st_read(shp, quiet = TRUE) |>
+    rename_with(tolower) |>
+    select(
+      nta_code = nta2020,
+      nta_name = ntaname,
+      boro = boroname,
+      nta_type = ntatype
+    )
+}
+
+nta <- load_nyc_nta() |>
+  st_transform(2263) # NY State Plane (feet), so areas are in square feet
+```
+
+## Task 5: PLUTO
+
+```{r}
+#| label: task5-pluto
+pluto_url <- "https://data.cityofnewyork.us/resource/64uk-42ks.csv"
+pluto_cols <- c(
+  "bbl", "borough", "bct2020", "landuse", "numfloors", "unitsres",
+  "unitstotal", "resarea", "officearea", "comarea", "bldgarea"
+)
+
+download_pluto <- function(path = file.path(data_dir, "pluto.csv"),
+                           page_size = 50000) {
+  if (!file.exists(path)) {
+    pages <- list()
+    offset <- 0
+    repeat {
+      resp <- request(pluto_url) |>
+        req_url_query(
+          `$select` = paste(pluto_cols, collapse = ","),
+          `$order` = "bbl", # stable ordering so pages never overlap
+          `$limit` = page_size,
+          `$offset` = offset
+        ) |>
+        req_timeout(300) |>
+        req_retry(max_tries = 3) |>
+        req_perform()
+
+      page <- read_csv(
+        I(resp_body_string(resp)),
+        col_types = cols(.default = "c")
+      )
+      pages[[length(pages) + 1]] <- page
+      message("PLUTO rows downloaded: ", offset + nrow(page))
+
+      # A short page means we have reached the end of the data set
+      if (nrow(page) < page_size) break
+      offset <- offset + page_size
+    }
+    bind_rows(pages) |> write_csv(path)
+  }
+  read_csv(path, col_types = cols(bbl = "c", bct2020 = "c", borough = "c"))
+}
+
+# PLUTO's bct2020 = 1-digit borough code + 6-digit tract. Census GEOIDs need
+# state (36) + county FIPS + tract, so map borough codes to county FIPS.
+boro_to_county <- c(
+  "1" = "061", "2" = "005", "3" = "047", "4" = "081", "5" = "085"
+)
+
+pluto <- download_pluto() |>
+  mutate(
+    bct2020 = str_remove(bct2020, "\\.0*$"),
+    GEOID = if_else(
+      is.na(bct2020),
+      NA_character_,
+      paste0(
+        "36",
+        boro_to_county[str_sub(bct2020, 1, 1)],
+        str_pad(str_sub(bct2020, 2), 6, pad = "0")
+      )
+    ),
+    across(
+      c(
+        numfloors, unitsres, unitstotal, resarea, officearea, comarea,
+        bldgarea
+      ),
+      \(x) replace_na(x, 0)
+    )
+  )
+
+pluto_match_rate <- mean(pluto$GEOID %in% nyc_tracts$GEOID)
+```
+
+PLUTO lots matched to an ACS tract: `r fmt_pct(pluto_match_rate)`.
+
+## Data Integration
+
+## Task 4: Aggregate tracts to NTAs
+
+```{r}
+#| label: task4-aggregate
+tracts <- nyc_tracts |> st_transform(2263)
+
+# Assign each tract to the single NTA it overlaps most
+tract_lookup <- tracts |>
+  select(GEOID) |>
+  st_join(select(nta, nta_code), join = st_intersects, largest = TRUE) |>
+  st_drop_geometry() |>
+  left_join(
+    st_drop_geometry(nta) |> select(nta_code, nta_name, boro),
+    by = "nta_code"
+  )
+
+# Building totals per tract from PLUTO
+tract_bldg <- pluto |>
+  filter(!is.na(GEOID)) |>
+  group_by(GEOID) |>
+  summarize(
+    office_area = sum(officearea),
+    res_units = sum(unitsres),
+    res_area = sum(resarea),
+    com_area = sum(comarea),
+    bldg_area = sum(bldgarea),
+    .groups = "drop"
+  )
+
+tract_df <- tracts |>
+  st_drop_geometry() |>
+  left_join(tract_lookup, by = "GEOID") |>
+  left_join(tract_bldg, by = "GEOID") |>
+  mutate(
+    across(
+      c(office_area, res_units, res_area, com_area, bldg_area),
+      \(x) replace_na(x, 0)
+    ),
+    com_share = if_else(bldg_area > 0, com_area / bldg_area, NA_real_),
+    group_share = if_else(totalE > 0, groupE / totalE, NA_real_)
+  )
+
+# Drop geometry, summarize, then reconnect to the NTA shapes
+nta_sf <- tract_df |>
+  group_by(nta_code) |>
+  summarize(
+    total = sum(totalE, na.rm = TRUE),
+    group = sum(groupE, na.rm = TRUE),
+    fborn = sum(fbornE, na.rm = TRUE),
+    res_units = sum(res_units),
+    # Population-weighted average of tract medians (an approximation;
+    # medians cannot be aggregated exactly)
+    med_inc = weighted.mean(med_incE, totalE, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  right_join(x = nta, y = _, by = "nta_code") |>
+  mutate(
+    sq_mi = as.numeric(st_area(geometry)) / 27878400,
+    group_share = if_else(total > 0, group / total, NA_real_),
+    density = if_else(
+      as.numeric(nta_type) == 0 & total > 0, total / sq_mi, NA_real_
+    )
+  )
+```
+
+## Exploratory Data Analysis
+
+## Q1. Which tract has the most office floor area?
+
+```{r}
+#| label: q1
+q1 <- tract_df |>
+  slice_max(office_area, n = 5) |>
+  select(GEOID, nta_name, boro, office_area, totalE)
+
+q1 |>
+  pretty_gt("NYC census tracts with the most office floor area") |>
+  cols_label(
+    GEOID = "Tract", nta_name = "Neighborhood", boro = "Borough",
+    office_area = "Office area (sq ft)", totalE = "Residents"
+  ) |>
+  fmt_number(c(office_area, totalE), decimals = 0)
+```
+
+The top tract is in `r q1$nta_name[1]` with
+`r fmt_n(q1$office_area[1])` sq ft of office space. The financial district was originally where many financial institutions clustered, and it got its name from this clustering. Additionally, the financial district has fewer residents than other parts of the city because of the historical commercial clustering that didn't allow as many residents.
+
+## Q2. Which NTA has the most residential units?
+
+```{r}
+#| label: q2
+q2 <- tract_df |>
+  group_by(nta_code, nta_name, boro) |>
+  summarize(
+    res_units = sum(res_units),
+    pop = sum(totalE, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  slice_max(res_units, n = 10)
+
+q2 |>
+  select(-nta_code) |>
+  pretty_gt("NYC neighborhoods with the most residential units") |>
+  cols_label(
+    nta_name = "Neighborhood", boro = "Borough",
+    res_units = "Residential units", pop = "Residents"
+  ) |>
+  fmt_number(c(res_units, pop), decimals = 0)
+```
+
+`r q2$nta_name[1]` leads with
+`r fmt_n(q2$res_units[1])` units. Upper East Side-Lenox Hill-Roosevelt Island has the most residences and it's surprising to see such a low residents-per-residence average with around 1.3 for this area. This is likely due to the family size of the residents in this area who probably have smaller households without children as compared to Forest Hills where the average is over 2. This can likely be attributed to larger, family-sized residences in Forest Hills as compared to smaller, single or couples-sized homes in Lenox Hill and Roosevelt Island
+
+## Q3. Densest tracts: per residential square foot vs. per unit
+
+```{r}
+#| label: q3
+# Small tracts make unstable ratios, so require 500+ residents and 50+ units
+q3 <- tract_df |>
+  filter(totalE >= 500, res_units >= 50, res_area > 0) |>
+  # Exclude impossible ratios (>6 people per unit): these come from large
+  # developments whose PLUTO lots are assigned to a different tract than
+  # where the ACS counts the residents
+  filter(totalE / res_units <= 6) |>
+  mutate(
+    per_1k_sqft = totalE / res_area * 1000,
+    per_unit = totalE / res_units
+  )
+q3_rho <- cor(q3$per_1k_sqft, q3$per_unit, method = "spearman")
+
+bind_rows(
+  q3 |> slice_max(per_1k_sqft, n = 5) |> mutate(metric = "Per 1,000 sq ft"),
+  q3 |> slice_max(per_unit, n = 5) |> mutate(metric = "Per unit")
+) |>
+  select(metric, GEOID, nta_name, totalE, per_1k_sqft, per_unit) |>
+  pretty_gt(
+    "Densest NYC tracts under two definitions",
+    "Residents per 1,000 sq ft of residential floor area vs. per unit"
+  ) |>
+  tab_options(row_group.font.weight = "bold") |>
+  cols_label(
+    GEOID = "Tract", nta_name = "Neighborhood", totalE = "Residents",
+    per_1k_sqft = "Per 1,000 sq ft", per_unit = "Per unit"
+  ) |>
+  fmt_number(totalE, decimals = 0) |>
+  fmt_number(c(per_1k_sqft, per_unit), decimals = 2)
+```
+
+The top tract in terms of population density is Tompkinsville-Stapleton-Clifton-Fox Hills in terms of residents per unit with over 5.39. In terms of residents per 1000 square feet, Tribeca-Civic Center has the most people with 9.9. The two rankings have a Spearman correlation of
+`r round(q3_rho, 2)`. The measures mostly agree with each other but they're not perfectly aligned. Originally, Co-op city gave the highest number with over 20 residents on both measures but we removed it and other ratios over 6 so we don't have extreme measures. 
+
+## Q4. Metros (other than NYC) with the largest share of `r group_name`-Americans
+
+```{r}
+#| label: q4
+# Restrict to large metros (1M+) so tiny metros with a handful of residents
+# do not dominate the ranking
+q4 <- metros |>
+  filter(GEOID != nyc_cbsa, totalE >= 1e6) |>
+  slice_max(share, n = 5)
+
+q4_any_size <- metros |>
+  filter(GEOID != nyc_cbsa) |>
+  slice_max(share, n = 1)
+
+q4 |>
+  select(NAME, totalE, groupE, share) |>
+  pretty_gt(
+    paste0(
+      "Large metros with the highest share of ", group_name,
+      "-Americans"
+    ),
+    "Metro areas with 1M+ residents, excluding New York",
+    source = src_acs
+  ) |>
+  cols_label(
+    NAME = "Metro area", totalE = "Population",
+    groupE = paste0(group_name, "-Americans"), share = "Share"
+  ) |>
+  fmt_number(c(totalE, groupE), decimals = 0) |>
+  fmt_percent(share, decimals = 2)
+```
+
+Among all metros regardless of size, the top is
+`r q4_any_size$NAME` at `r fmt_pct(q4_any_size$share)`. It's interesting to see that these top 5 areas are all tech hubs which likely suggests the types of jobs that the Indian-Americans tend to occupy. However, it's even more surprising to see that San Jose has 1 in 10 Indian-American residents likely due to the proximity to Silicon Valley and the Bay Area. 
+
+## Q5. Ancestry mix in `r q4$NAME[1]`
+
+```{r}
+#| label: q5
+q5_geoid <- q4$GEOID[1] # change the index to pick a different metro
+q5_total <- q4$totalE[1]
+
+q5 <- cbsa_table |>
+  filter(GEOID == q5_geoid) |>
+  left_join(acs_labels, by = c("variable" = "name")) |>
+  mutate(
+    depth = indent,
+    category = str_remove(label, ":$"),
+    share = estimate / q5_total,
+    is_group = variable == group_var
+  )
+
+# Use the shallowest level of the table that has 5+ categories
+# (keeps the breakdown "not too granular" for nested tables like B03001)
+q5_level <- q5 |>
+  filter(depth > 0) |>
+  count(depth) |>
+  filter(n >= 5) |>
+  slice_min(depth) |>
+  pull(depth)
+
+q5 |>
+  filter(depth == q5_level) |>
+  slice_max(estimate, n = 10) |>
+  ggplot(aes(share, fct_reorder(category, share), fill = is_group)) +
+  geom_col() +
+  scale_x_continuous(labels = label_percent(accuracy = 0.1)) +
+  scale_fill_manual(
+    values = c(`FALSE` = "grey70", `TRUE` = "firebrick"),
+    guide = "none"
+  ) +
+  labs(
+    title = paste("Ten largest groups in table", group_table),
+    subtitle = q4$NAME[1],
+    x = "Share of metro population",
+    y = NULL,
+    caption = src_acs
+  )
+```
+
+This chart is a visualization of the top Asian ethnic groups by percentage in the San Jose metropolitan area. The largest Asian ethnic group in the San Jose metropolitan area is Chinese residents at over 12.5 percent followed by Indians at over 10 percent. The large population of Chinese residents can be attributed to the proximity to Silicon Valley and the historical concentration of Chinese residents on the West Coast since the Gold Rush and railroad building period. The larger population of Indian communities can be attributed to Silicon Valley as well due to the high concentration of tech-oriented jobs.
+
+## Q6. Where do `r group_name`-Americans live nationally?
+
+```{r}
+#| label: q6
+q6 <- metros |>
+  mutate(pct_of_us = groupE / us_group_total) |>
+  slice_max(groupE, n = 10)
+
+nyc_metro_pct <- metros |>
+  filter(GEOID == nyc_cbsa) |>
+  pull(groupE) / us_group_total
+nyc_city_group <- sum(tract_df$groupE, na.rm = TRUE)
+nyc_city_pct <- nyc_city_group / us_group_total
+top10_pct <- sum(q6$pct_of_us)
+
+q6 |>
+  select(GEOID, NAME, groupE, pct_of_us) |>
+  pretty_gt(
+    paste0("Metros with the most ", group_name, "-Americans"),
+    paste0("Share of all ", fmt_n(us_group_total), " in the US"),
+    source = src_acs
+  ) |>
+  cols_hide(GEOID) |>
+  cols_label(
+    NAME = "Metro area", groupE = "Residents", pct_of_us = "Share of US"
+  ) |>
+  fmt_number(groupE, decimals = 0) |>
+  fmt_percent(pct_of_us, decimals = 1) |>
+  tab_style(
+    style = cell_fill(color = "#FFF3CD"),
+    locations = cells_body(rows = GEOID == nyc_cbsa)
+  )
+```
+
+Across the USA, there are `r fmt_n(us_group_total)` Indian-Americans. The NYC metro holds the most with `r fmt_pct(nyc_metro_pct)` of
+all US `r group_name`-Americans. NYC itself is home to `r fmt_pct(nyc_city_pct)`.
+The top 10 metros hold `r fmt_pct(top10_pct)` led by Dallas, San Francisco, and Chicago. It's interesting to see that 3 out of 10 of the top 10 metros are in California showing it likely doesn't fall behind the US by much. 
+
+## Q7. Is population linear in housing across tracts?
+
+```{r}
+#| label: q7
+q7_data <- tract_df |>
+  filter(totalE > 0, res_units > 0, res_area > 0) |>
+  pivot_longer(
+    c(res_units, res_area),
+    names_to = "measure", values_to = "housing"
+  ) |>
+  mutate(measure = recode(
+    measure,
+    res_units = "Residential units",
+    res_area = "Residential floor area (sq ft)"
+  ))
+
+# On log-log axes a slope of 1 means population scales proportionally
+q7_fit <- lm(
+  log10(totalE) ~ log10(res_units),
+  data = filter(tract_df, totalE > 0, res_units > 0)
+)
+q7_slope <- unname(coef(q7_fit)[2])
+q7_r2 <- summary(q7_fit)$r.squared
+
+p_q7 <- ggplot(q7_data, aes(housing, totalE)) +
+  geom_point_interactive(
+    aes(
+      tooltip = paste0(
+        nta_name, "\nTract ", GEOID, "\n",
+        fmt_n(totalE), " residents"
+      ),
+      data_id = GEOID
+    ),
+    alpha = 0.25, size = 0.8
+  ) +
+  geom_smooth(method = "lm", se = FALSE, color = "firebrick") +
+  scale_x_log10(labels = label_comma()) +
+  scale_y_log10(labels = label_comma()) +
+  facet_wrap(~measure, scales = "free_x") +
+  labs(
+    title = "Tract population vs. housing stock (log-log scale)",
+    x = NULL, y = "Residents", caption = src_nyc
+  )
+
+girafe(
+  ggobj = p_q7, width_svg = 9, height_svg = 4.5,
+  options = list(opts_hover(css = "fill:orange;stroke:orange;"))
+)
+```
+
+ The slope of the relationship between housing and residents is roughly 0.67 so not proportional but there's a strong relationship. The R squared value of 0.71 meant that housing explains 71 percent of the variation in residents which is strong but not all encompassing. The larger housing tracts have fewer people per unit likely due to a similar reason as Lenox Hill and Roosevelt Island with smaller households. 
+ log-log slope = `r round(q7_slope, 2)`,
+ R² = `r round(q7_r2, 2)`.
+
+## Q8. Which NTAs have the tallest buildings?
+
+```{r}
+#| label: q8
+q8 <- pluto |>
+  filter(numfloors <= 110) |>
+  inner_join(tract_lookup, by = "GEOID") |>
+  group_by(nta_name, boro) |>
+  summarize(
+    max_floors = max(numfloors),
+    p90_floors = quantile(numfloors, 0.9),
+    n_20plus = sum(numfloors >= 20),
+    .groups = "drop"
+  ) |>
+  slice_max(max_floors, n = 10, with_ties = FALSE)
+
+q8 |>
+  pretty_gt("NYC neighborhoods with the tallest buildings") |>
+  cols_label(
+    nta_name = "Neighborhood", boro = "Borough",
+    max_floors = "Tallest (floors)", p90_floors = "90th pct. floors",
+    n_20plus = "Lots with 20+ floors"
+  ) |>
+  fmt_number(c(max_floors, p90_floors, n_20plus), decimals = 0)
+```
+ The area with the tallest buildings in NYC is the Financial District-Battery Park City which is home to the iconic One World Trade Center with 104 floors tailed tightly by the Empire State Building in Midtown South-Flatiron-Union Square with 102 floors. It's quite unsurprising to see that the Financial District and Midtown are home to the most lots with 20+ floors across NYC. However, it is surprising to see the disproportional concentration of lots with 20+ floors in Midtown-Times Square with over 360 and second place, the Financial District, having about half as many with 182 which can likely be attributed to zoning and building code. We also had to remove buildings with over 110 floors from our data as it showed a building with 343 floors in Borough Park which doesn't seem to exist. 
+
+## Q9. Population density across NYC
+
+```{r}
+#| label: q9
+p_q9 <- ggplot(nta_sf) +
+  geom_sf_interactive(
+    aes(
+      fill = density,
+      tooltip = paste0(nta_name, "\n", fmt_n(density), " people / sq mi"),
+      data_id = nta_code
+    ),
+    color = "white", linewidth = 0.1
+  ) +
+  scale_fill_viridis_c(
+    option = "magma", direction = -1, transform = "log10",
+    labels = label_comma(), na.value = "grey85",
+    name = "Residents\nper sq mi"
+  ) +
+  labs(
+    title = "Population density by neighborhood",
+    subtitle = "Grey: parks, airports, cemeteries, other non-residential NTAs",
+    caption = src_nyc
+  ) +
+  theme_void()
+
+girafe(ggobj = p_q9, width_svg = 8, height_svg = 7)
+```
+
+This map measures NYC in terms of population density per square mile. The areas with the densest populations of residents are mostly in the Manhattan region in parts of the Upper West Side such as Lincoln Square, Central, and Manhattan Valley along with certain parts of the Bronx like Fordham Heights. The areas with the least density are at a large distance from Midtown, such as Staten Island and eastern Queens. As we go further from Midtown, the population density tends to decrease showing there may be a relationship between concentration and proximity to Midtown with certain exceptions like areas of Brooklyn such as Brighton Beach. 
+
+## Q10. How many New Yorkers live in "primarily commercial" areas?
+
+```{r}
+#| label: q10
+# "Primarily commercial" = commercial share of a tract's total built floor
+# area above a threshold; several thresholds show how sensitive the answer is
+q10 <- tibble(threshold = c(0.5, 0.6, 0.75)) |>
+  mutate(
+    tracts = map_int(threshold, \(t) sum(tract_df$com_share > t, na.rm = TRUE)),
+    residents = map_dbl(
+      threshold,
+      \(t) sum(tract_df$totalE[tract_df$com_share > t], na.rm = TRUE)
+    ),
+    pct_nyc = residents / sum(tract_df$totalE, na.rm = TRUE)
+  )
+
+q10 |>
+  pretty_gt(
+    "Residents of primarily commercial tracts",
+    "Commercial floor area as a share of total built floor area"
+  ) |>
+  cols_label(
+    threshold = "Commercial share above", tracts = "Tracts",
+    residents = "Residents", pct_nyc = "Share of NYC"
+  ) |>
+  fmt_percent(c(threshold, pct_nyc), decimals = 1) |>
+  fmt_number(residents, decimals = 0)
+```
+
+This table measures the percentage of New Yorkers living in areas that are primarily commercial, or above 50 percent commercial. `r fmt_pct(q10$pct_nyc[1])`  of New-Yorkers reside above the 50% commercial share threshold or 
+`r fmt_n(q10$residents[1])` New Yorkers. When we increase the commercial share percentage, this share goes down dramatically with `r fmt_pct(q10$pct_nyc[2])` at 60 percent plus and `r fmt_pct(q10$pct_nyc[3])` at 75 percent plus. This makes sense as the commercial areas likely have a higher share of office space and less housing. 
+
+## Where `r group_name`-Americans live in NYC (linked views)
+
+```{r}
+#| label: linked-nyc
+top_ntas <- nta_sf |>
+  st_drop_geometry() |>
+  slice_max(group, n = 15)
+
+p_map <- ggplot(nta_sf) +
+  geom_sf_interactive(
+    aes(
+      fill = group_share,
+      tooltip = paste0(
+        nta_name, "\n", fmt_n(group), " (",
+        fmt_pct(group_share), ")"
+      ),
+      data_id = nta_code
+    ),
+    color = "white", linewidth = 0.1
+  ) +
+  scale_fill_viridis_c(
+    labels = label_percent(), na.value = "grey85",
+    name = "Share of\nresidents"
+  ) +
+  theme_void()
+
+p_bar <- ggplot(top_ntas, aes(group, fct_reorder(nta_name, group))) +
+  geom_col_interactive(
+    aes(tooltip = fmt_n(group), data_id = nta_code),
+    fill = "steelblue"
+  ) +
+  scale_x_continuous(labels = label_comma()) +
+  labs(x = "Residents", y = NULL)
+
+girafe(
+  ggobj = p_map + p_bar +
+    plot_layout(widths = c(1.3, 1)) +
+    plot_annotation(
+      title = paste0("Where ", group_name, "-Americans live in New York City"),
+      subtitle = "Hover a neighborhood or bar to highlight it in both panels",
+      caption = src_nyc
+    ),
+  width_svg = 11, height_svg = 6,
+  options = list(
+    opts_hover(css = "fill:orange;"),
+    opts_hover_inv(css = "opacity:0.35;")
+  )
+)
+```
+
+## Indian-American NYC Population Density by Area
+This map is a display of where Indian-Americans reside in NYC by share of residents in that area. It seems Indian-Americans are concentrated the most in areas of Queens such as South Ozone Park, Bellerose, and Glen Oaks. It's interesting to see the proximity these residents have to other concentrated areas which may show a preference to live within a similar ethnic community. 
+
+## Extra census tables: income and nativity
+
+```{r}
+#| label: ec2
+ec2 <- tract_df |>
+  filter(totalE >= 500) |>
+  mutate(fborn_share = fbornE / totalE)
+
+# Compare tracts in the top decile of group share against all other tracts
+ec2_cmp <- ec2 |>
+  mutate(
+    top_decile = group_share >= quantile(group_share, 0.9, na.rm = TRUE)
+  ) |>
+  group_by(top_decile) |>
+  summarize(
+    med_income = median(med_incE, na.rm = TRUE),
+    fborn_share = weighted.mean(fborn_share, totalE, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+p_inc <- ggplot(ec2, aes(group_share, med_incE)) +
+  geom_point(alpha = 0.2, size = 0.8) +
+  geom_smooth(se = FALSE, color = "firebrick") +
+  scale_x_continuous(labels = label_percent()) +
+  scale_y_continuous(labels = label_dollar()) +
+  labs(x = paste(group_name, "share of tract"), y = "Median household income")
+
+p_fb <- ggplot(ec2, aes(group_share, fborn_share)) +
+  geom_point(alpha = 0.2, size = 0.8) +
+  geom_smooth(se = FALSE, color = "firebrick") +
+  scale_x_continuous(labels = label_percent()) +
+  scale_y_continuous(labels = label_percent()) +
+  labs(x = paste(group_name, "share of tract"), y = "Foreign-born share")
+
+p_inc + p_fb +
+  plot_annotation(
+    title = paste0(
+      "Income and nativity in ", group_name,
+      "-American neighborhoods"
+    ),
+    subtitle = "NYC census tracts with 500+ residents",
+    caption = src_acs
+  )
+```
+
+Top-decile tracts: median income
+`r label_dollar()(ec2_cmp$med_income[ec2_cmp$top_decile])` vs.
+`r label_dollar()(ec2_cmp$med_income[!ec2_cmp$top_decile])` elsewhere.
+The wave pattern of the income graph shows there are likely tiers of earning across NYC's Asian Indians rather than a uniform identity. The concentration suggests areas where many Asian Indians reside likely have middle-range incomes, however there are anomalies that show residents with more professional-grade incomes. 
+Areas with higher Asian Indians concentration align with immigrant communities, suggesting these parts of the city may act as immigrant-gateways rather than established residence. The plateau as share grows is likely due to a continued presence of domestic born families and communities. 
+
+## Atlas of American Communities entry
+
+```{r}
+#| label: us-map
+us_states <- cache_sf(
+  file.path(data_dir, "us_states.shp"),
+  function() {
+    states(cb = TRUE, resolution = "20m", year = acs_year) |>
+      select(GEOID, NAME)
+  }
+) |>
+  filter(GEOID <= "56") |> # 50 states + DC
+  shift_geometry()
+
+metro_map <- cbsa_pop |>
+  filter(str_detect(NAME, "Metro Area"), !str_detect(NAME, ", PR")) |>
+  mutate(share = groupE / totalE) |>
+  shift_geometry()
+
+ggplot() +
+  geom_sf(
+    data = us_states, fill = "grey96", color = "grey70",
+    linewidth = 0.2
+  ) +
+  geom_sf(data = metro_map, aes(fill = share), color = NA) +
+  scale_fill_viridis_c(
+    option = "plasma", labels = label_percent(accuracy = 0.1),
+    transform = "sqrt", name = "Share of\nmetro pop."
+  ) +
+  labs(
+    title = paste0(group_name, "-Americans across US metro areas"),
+    caption = src_acs
+  ) +
+  theme_void()
+```
+
+```{r}
+#| label: atlas-facts
+# Ready-made numbers for inline use in the write-up, e.g.
+# `r fmt_n(facts$us_total)`
+top_nta <- nta_sf |>
+  st_drop_geometry() |>
+  slice_max(group, n = 1)
+facts <- list(
+  us_total = us_group_total,
+  nyc_city = nyc_city_group,
+  nyc_city_pct = nyc_city_pct,
+  nyc_metro_pct = nyc_metro_pct,
+  nyc_metro_rank = metros |>
+    mutate(rank = min_rank(desc(groupE))) |>
+    filter(GEOID == nyc_cbsa) |>
+    pull(rank),
+  top_nta = top_nta$nta_name,
+  top_nta_n = top_nta$group,
+  top_nta_share = top_nta$group_share,
+  top_metro_share = q4$NAME[1],
+  top_metro_share_pct = q4$share[1]
+)
+```
+
+This extensive study has opened my eyes to the surprising reality that Indian Americans make up an essential portion of our population with the surprising share of Indian Americans in San Jose, `r fmt_pct(q4$share[1])`, being particularly eye-opening. This essentially means that San Jose has 1 in 10 residents of Asian Indian origin which can be attributed to a multitude of factors with the leading factor being the H-1B visa. This is a skilled worker visa which was introduced by the Immigration Act of 1990 and allows foreign skilled workers from other nations to work in the United States. The Immigration Act of 1965 allowed Indian residents to begin immigrating to the USA but the H-1B has been one of the most employed methods of immigration. Indian residents use this in large numbers and tend to be employed as engineers, which helps to explain their high concentration within tech hubs such as NYC, Raleigh, San Jose, San Francisco, Dallas, Chicago, along with many others that can be seen on the US population share map. 
+I'd also like to take a closer look at New York City in particular as a New Yorker myself, with a closer look at the NYC population share map. The highest share of Indian Americans is concentrated around Richmond Hill and Ozone Park which was an interesting occurrence I wanted to explore further. There are `r fmt_n(nyc_city_group)` Asian Indians in the five boroughs and 41,150 of them reside in this little clump of regions around Richmond Hill. One may attribute this to jobs in the area but it was surprising to see that Richmond Hill is called "Little Guyana" due to its high concentration of Indo-Caribbean individuals. Their inclusion to this statistic is also somewhat surprising as some may tick off Asian Indian when asked about their ethnicity but not all. There are multi-generational households within this area that settle long ago and made this section of Queens home to Indo-Caribbean, Indian, and Punjabi-Sikh communities. 
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+**Claude and Gemini was used to help write the code in this project, but all non-code text was generated without the use of any Generative AI tools. Additionally, Gemini was used to provide additional background information on the topic and to brainstorm ideas for the final open-ended prompt.**
+:::
