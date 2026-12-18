@@ -1,7 +1,7 @@
 ---
 title: "Do Data Centers Raise Local Jobs and Pay? Evidence from Four Recent Openings"
 author: "Manit Chugh"
-date: 17-12-2026
+date: 12-17-2026
 format:
   html:
     toc: true
