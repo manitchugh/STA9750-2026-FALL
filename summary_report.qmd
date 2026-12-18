@@ -20,7 +20,7 @@ Due: December 17th, 2026
 
 - Employment and Wages: Manit Chugh
 - Real Estate Values: Elizabeth Garbarini
-- Utility Pricing: Bernard
+- Utility Pricing: Bernard Blaise 
 - Tax Revenue: Alexis
 
 <!-- Title-page line left out of the page (it was in the Google Doc): "Indent the first line of each paragraph." -->
@@ -105,7 +105,7 @@ We chose a sample of five data centers that were either expanded on or newly bui
 
 ### IV: What we Found
 
-Electricity and water show clear impacts around our five data center sites, while natural gas prices are rising without a proven link to data centers. Electricity carries the strongest signal, with residential rates up 31% from 2020 to 2025, PJM capacity auctions hitting \$329.17/MW-day for 2026/27, and ComEd hookup projections near \$3.1 billion. Water shows real exposure through shifting local rate tiers and expansion needs, even without a single federal ledger for household bills. Natural gas prices are climbing too, yet current records cannot tie those jumps directly to data centers. Overall, the data backs power and water pressure while leaving gas causation open.
+Electricity and water show clear impacts around our five data center sites, while natural gas prices are rising without a proven link to data centers. Electricity carries the strongest signal, with residential rates up 31% from 2020 to 2025. Water shows real exposure through shifting local rate tiers and expansion needs. Natural gas prices are climbing too, yet current records cannot tie those jumps directly to data centers. Overall, the data backs power and water pressure while leaving gas causation open.
 
 ### V: Other Research
 
@@ -113,7 +113,7 @@ Prior studies reinforce both the causal risk and the cost-allocation gap we obse
 
 ### VI: Next Steps
 
-For natural gas, researchers should compare power-plant gas deliveries and regional price gaps against actual utility rate filings to see if wholesale strain ever shows up on home bills. For water, the main goal is putting different cities' tiered rates on the same monthly household and business usage benchmarks, while gathering local rate studies, hookup fees, and bond / construction records into one place.
+For natural gas, researchers should compare power-plant gas deliveries and regional price gaps against actual utility rate filings to see if wholesale strain ever shows up on home bills. For water, the main goal is putting different cities' tiered rates on the same monthly household and business usage benchmarks, while gathering local rate studies, hookup fees, and bond/construction records into one place.
 
 ## IV: Tax Revenue
 
@@ -159,7 +159,7 @@ Electrical costs are a big differentiator, as data shows that the center itself 
 
 ### Highly Dependent Tax Revenue Shifts
 
-Certain counties, such as Prince William, VA, saw 90 percent of the equipment tax revenue rise, but not from new equipment but from increased tax rates. Thus, county benefits can depend on tax rates, the use of taxes, and the county tax revenue sharing laws.
+Certain counties, such as Prince William, VA, saw 90 percent of the equipment tax revenue rise, but not from new equipment but from increased tax rates. Thus, county benefits can depend on tax rates, the use of taxes, and the county tax revenue-laws.
 
 ### What Does This Mean?
 
