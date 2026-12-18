@@ -1,0 +1,166 @@
+---
+title: "Data Center Impact on Counties"
+subtitle: "When a large data center opens in a county, what happens to local utility prices, employment, real estate, and tax revenue?"
+author: "Econo-Mates Group"
+date: "December 17, 2026"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-depth: 3
+    code-tools: false
+---
+
+CUNY Baruch
+STA9750
+Michael Weylandt
+Due: December 17th, 2026
+
+**Econo-Mates Members**
+
+- Employment and Wages: Manit Chugh
+- Real Estate Values: Elizabeth Garbarini
+- Utility Pricing: Bernard
+- Tax Revenue: Alexis
+
+<!-- Title-page line left out of the page (it was in the Google Doc): "Indent the first line of each paragraph." -->
+
+## Introduction
+
+The United States has seen data center growth ramp up in the post-COVID years, with local governments providing tax incentives to further entice them to their counties. Data centers are large structures meant to run the cloud, which supplies storage capacity, and artificial intelligence. The local citizens and politicians don’t have much evidence or support to argue for or against the data centers but are asked to make significant decisions regarding the settlement. Thus, we decided to question whether they are as beneficial to counties as presented by the companies leading these projects. Our overall question can be stated as, "When a large data center opens in a county, what happens to local utility prices, employment, real estate, and tax revenue?” Our study splits this question into four specific questions: employment, real estate values, utility pricing, and tax revenue. The subsections below discuss the significance of the question, our findings, and what we would recommend for future studies.
+
+## I: Employment and Wages
+
+View the [individual report](https://manitchugh.github.io/STA9750-2026-FALL/individual_report.html) for more details.
+
+### I: Why it Matters
+
+Employment and wages are among the primary motivators for county leadership to allow data centers to be constructed in their regions and the primary benefit that citizens rely on. However, do these counties that host a large data center see long-lasting gains in private employment and wages? This study was conducted by comparing four counties that saw a data center open between 2019 and 2022 to explore this exact question along with the query whether recent openings had different effects. These counties included Valencia, NM; Sarpy, NE; Newton, GA; and DeKalb, IL. It’s important to understand if these benefits are long-lasting, as the proposal for data center construction relies on employment boosts. If these effects don’t appear, the case for data centers must rely on tax revenue, which is covered later in the report.
+
+### II: Process
+
+Private employment in counties with only a few firms of that industry is often unpublicized, so we had to use other data sources to collect employment data, chiefly federal county employment records from 2014 to 2023 published by the Bureau of Labor Statistics. The study tracked total private jobs before and after opening, along with average salary, across the counties. Additionally, only four had openings from 2019 to 2022, with enough pre-opening years in the data that starts in 2014, so we were limited in our data selection. We then removed the average change in similar counties, size-wise, over the same period. This allowed us to account for economic changes and shocks experienced by everyone, such as COVID. We then drafted a range that displayed the changes in similar counties that didn’t see a recent data center open. If one of the four counties from our dataset fell above the range, we could potentially say there were lasting gains in employment or wages, given a few other factors.
+
+### III: Data & Limitations
+
+The study used federal county employment and wage data from 2014 to 2023, which should include about 95 percent of jobs in over 3,000 US counties. Upon attempting to take a microscopic look at the data, we discovered that individual county figures may be concealed by the federal government to protect employers when there are only a few firms from a specific industry in the county. We constantly saw this within our host counties: roughly 62 percent of host county years were concealed for protection. We selected 13 counties overall across wage and employment levels, of which five weren’t visible in the data whatsoever. Thus, we were unable to track direct data-center employment, so we measured all private jobs and pay in each county. There is an issue with this because these numbers would include other county changes such as new construction projects, a new hospital, a new department store, and other shocks, but we characterize our results as associations. They are not proof of cause.
+
+### IV: What we Found
+
+Our results did not provide any proof of a lasting gain in employment or wages. Sarpy and DeKalb stayed within the normal range, while Newton fell below the range in its first two years after the opening. Valencia shot above the range from year 2; however, they were on an upward trajectory before the opening, so we cannot credit the opening for that rise. Pay stays within our normal range in all four counties. There were two later openings, which seem to be weaker than the earlier ones, but we only have two counties in the data set, so we would characterize this as a hypothesis rather than a finding. Overall, we found no lasting gain in jobs and pay.
+
+### V: Other Research
+
+Our results align with present and past studies. For example, a Brookings study by Bahar and Wright of 93 counties measured a four to five percent increase in employment in the subsequent five to six years after opening. However, they also found that employment was rising before the opening, as in Valencia County's case. Another study by Fortune Magazine in 2026 found that the increases were more apparent in metropolitan counties, with little to no effect in smaller host counties.
+
+### VI: Next Steps
+
+Future studies should pull archival BLS data from the early 2000s to the mid-2010s to include older openings, as their data from before and after opening is more extensive. These future studies should also use more robust methods, such as comparing metropolitan and rural counties, adjusting wages to include inflationary impacts, and employing better control counties.
+
+<!-- TODO (Manit): the employment charts from the Google Doc go here as image files. No images are included in this file. -->
+
+## II: Real Estate Values
+
+View the [individual report](https://lizgarbarini7.github.io/STA9750-2026-FALL/individual_report.html) for more details.
+
+### I: Why it Matters
+
+The growing demand for the services data centers provide has led to accelerated development of data centers across the United States. Although these facilities are providing digital infrastructure, there are major concerns regarding local resource consumption, land use, noise pollution, and how this may impact the communities that surround them. Since housing is a major financial asset for Americans, it is essential to examine if proximity to data centers is associated with less favorable residential real estate trends, like slower or negative home growth or weaker home sales.
+
+### II: Process
+
+We examined three parts of the housing market: home values, home sales, and active listings. To determine the impact, we first mapped data center locations, grouped ZIP codes by geographical distance from the nearest data center, and measured how each market indicator changed from year to year. We then used several regression analyses to compare ZIP code distance groups.
+
+### III: Data & Limitations
+
+Facility locations came from the Data Center Atlas, home values & listings from Zillow, and home sales from Redfin. Our analysis treats all data centers the same, regardless of size or capacity. It also has limited controls for local conditions such as jobs, income, and new construction, which could contribute to differences between distance groups. Our results show associations, not proof that data centers caused the differences.
+
+### IV: What we Found
+
+Home values showed the most consistent pattern. Growth within 5 miles was slower than in ZIP codes 5-15 miles away in every year by about .4 to 1.8 percentage points. The differences for listings and sales were more mixed. Listings grew faster near data centers in 2020, 2021, and 2024 but slower in 2022. Sales grew about 14 points faster near data centers in 2021, then about 2.5 to 4 points slower from 2022 through 2025. Results also varied by state. Comparing the 0-5 and 5-15-mile groups, home values grew more slowly in New York, Washington, Illinois, Georgia, and Colorado, but faster in Nebraska, Florida, and Oklahoma. Virginia showed no clear difference.
+
+### V: Other Research
+
+Earlier studies report conflicting conclusions as well. A George Mason University study found that homes closer to data centers in Northern Virginia sold for more, while another study found little to no impact on Virginia ZIP code prices, and the UC Berkeley Energy Institute found that large data centers lowered nearby home values.
+
+### VI: Next Steps
+
+Future work could account for data center size, capacity, and local economic conditions. Reliable differences between construction and opening dates would also allow for a before-and-after analysis showing how housing markets change as a facility gets proposed, built, and starts operating.
+
+## III: Utility Pricing
+
+View the [individual report](https://blaisedata.github.io/STA9750-2026-FALL/Individual_Report.html) for more details.
+
+### I: Why it Matters
+
+During a period of rampant AI expansion and rising costs/inflation, it's important to understand the impacts of the former on the latter. AI campuses don't just need servers; they need constant electricity, backup gas capacity, and heavy cooling, which can force utilities to build out lines, pipes, and plants across a region. When developers don't cover all of those tab items upfront, regular ratepayers can end up footing the difference even if they never touch those facilities. But does this actually happen? This portion seeks to explore whether the massive power, gas, and water demands of AI data centers are quietly pushing up monthly bills for everyday households and small businesses.
+
+### II: Process
+
+We evaluated utility impacts across electricity, natural gas, and water by matching each utility to what public records can actually prove rather than forcing every bill onto the same receipt—combining EIA filings (Forms 861/861M and state retail series) with PJM and Monitoring Analytics cost data for electricity, pairing EIA electric-power delivery figures and citygate-versus-Henry-Hub basis spreads to test indirect market strain for natural gas, and auditing local tiered rate schedules alongside EMMA/MSRB reported data to see whether water expansion debt is being shifted onto ratepayers.
+
+### III: Data & Limitations
+
+We chose a sample of five data centers that were either expanded on or newly built between 2015 and 2025, matching each site to local utility records where available. Electricity and gas data are well documented and centralized within the EIA, whereas data on water prices are scattered throughout localized water agencies. Natural gas lacks a clean retail line item tying molecules burned for AI power demand to household bills, and municipal water rules vary across local utilities, so these findings describe exposure and cost-shifting patterns rather than strict single-facility causation.
+
+### IV: What we Found
+
+Electricity and water show clear impacts around our five data center sites, while natural gas prices are rising without a proven link to data centers. Electricity carries the strongest signal, with residential rates up 31% from 2020 to 2025, PJM capacity auctions hitting \$329.17/MW-day for 2026/27, and ComEd hookup projections near \$3.1 billion. Water shows real exposure through shifting local rate tiers and expansion needs, even without a single federal ledger for household bills. Natural gas prices are climbing too, yet current records cannot tie those jumps directly to data centers. Overall, the data backs power and water pressure while leaving gas causation open.
+
+### V: Other Research
+
+Prior studies reinforce both the causal risk and the cost-allocation gap we observe across utility markets. A Wharton analysis (Quantifying the Impact of Hyperscale Data Centers on Regional Residential and Commercial Electricity Rates) uses a difference-in-differences econometric panel model to isolate statistical causal effects on residential and commercial electricity rates while distinguishing between hyperscale and colocation facilities. Complementing that backward-looking causal framing, Bloomberg (The \$3.1 Billion Grid Expansion: How Data Center Connections Risk Cost Shortfalls for Everyday Ratepayers) applies forward-looking PJM and MISO grid simulations alongside mathematical capacity models to show how interconnection upgrades can leave everyday ratepayers exposed to funding shortfalls.
+
+### VI: Next Steps
+
+For natural gas, researchers should compare power-plant gas deliveries and regional price gaps against actual utility rate filings to see if wholesale strain ever shows up on home bills. For water, the main goal is putting different cities' tiered rates on the same monthly household and business usage benchmarks, while gathering local rate studies, hookup fees, and bond / construction records into one place.
+
+## IV: Tax Revenue
+
+See the [Data Centers and County Tax Revenue Report](https://alexisvasconcellos00-sys.github.io/STA9750-2026-FALL/individual_report.html)
+
+### I: Why it Matters
+
+If a data center brings in millions of dollars in property taxes, how much can the county spend on public services? A single tax bill can fund several local agencies. Money that goes to the school district can help pay teachers, but the county cannot use it to repair roads.
+
+### II: Process
+
+We tracked who received Meta’s property tax payments in DeKalb, Illinois, from 2022 through 2025. In Prince William County, Virginia, we asked how much the county would have collected on the same computer equipment in 2024 if it had kept its 2023 tax rate.
+
+### III: Data & Limitations
+
+The [City of DeKalb](https://www.cityofdekalb.com/1620/Meta-Tax-Impact) lists payments from one data center. [DeKalb County’s financial report](https://www.dekalbcounty.org/wp-content/uploads/2026/05/DeKalb-County-AUD-ACFR-FINAL-12-31-25.pdf) covers all taxpayers. [Prince William County](https://www.pwcva.gov/assets/2025-06/Prince%20William%20County%202024%20Data%20Center%20Revenue%20Report.pdf) combines equipment taxes from many data centers. These records cannot tell us how much revenue the counties would have collected without the projects.
+
+### IV: What we Found
+
+In 2025, Meta paid \$30.41 million to the taxing bodies listed by the city. School District 428 received \$18.55 million, about 61% of the total. County government received \$2.80 million, about 9%. Meta’s payment to the county fell 9.9% from 2024, even as the county’s overall property tax revenue rose 5.3% in fiscal year 2025. DeKalb recorded \$3.85 million in payments in 2022, before [Meta announced](https://datacenters.atmeta.com/2023/11/dekalb-we-are-online/) the facility was online in November 2023. As Section I shows, DeKalb’s employment and wages stayed within the range of similar counties. Using the opening date alone would miss the first year of payments.
+
+In Prince William, taxes on data center computers rose from \$66.4 million in 2023 to a preliminary \$123.9 million in 2024. The county raised the rate from \$2.15 to \$3.70 per \$100 of assessed value. At the old rate, the same equipment would have generated about \$72 million. Holding the 2024 equipment value fixed, the higher rate explains \$51.9 million of the \$57.5 million increase, or about 90%. Using the smaller 2023 value puts that share at 83%. Either way, the rate change accounts for most of the increase.
+
+### V: Other Research
+
+[Virginia’s Joint Legislative Audit and Review Commission](https://rga.lis.virginia.gov/Published/2025/RD206/PDF) estimated that the same \$150 million in equipment could generate \$400,000 to \$10.8 million over five years depending on local tax rates and how quickly equipment loses taxable value. Prince William shows how much a rate change can matter within one county.
+
+### VI: Next Steps
+
+We would compare similar counties with and without a new facility, starting when the property first appears on the tax rolls. To assess the benefits for residents, we would also compare public service costs, utility bills and nearby home values over the same period.
+
+## Conclusion
+
+This study may seem disjointed to readers, but they provide plenty of context to understand what effects citizens and officials can expect upon data center integration: the public budget may grow, but residents bear most of the costs.
+
+### Institutional Gain
+
+One of the most apparent benefits is property taxes. The Meta company Data Center in DeKalb saw a 30.4-million-dollar gain for local taxation authorities in 2025, with over 18 million dollars going to schools. DeKalb County itself got about 2.8 million dollars, roughly 10 percent of the total amount, yet its employment levels and wages didn’t fall out of the normal range. Thus, a county may see increased tax revenues, but the workers and citizens will see little change.
+
+### Household Costs
+
+Electrical costs are a big differentiator, as data shows that the center itself absorbed roughly \$3.12 billion in expansion costs, while residents absorbed \$5.13 billion, roughly 62 percent put on residents, paired with increased electric bills. We saw a similar effect on water as commercial rates increased for the high-volume customers, with water-dependent small businesses hit hardest. We got inconclusive data when gas costs were analyzed. Housing paints a similar picture but with even less direction. Towns within five miles of the center displayed negative home value differences in the years after opening, but these results varied widely.
+
+### Highly Dependent Tax Revenue Shifts
+
+Certain counties, such as Prince William, VA, saw 90 percent of the equipment tax revenue rise, but not from new equipment but from increased tax rates. Thus, county benefits can depend on tax rates, the use of taxes, and the county tax revenue sharing laws.
+
+### What Does This Mean?
+
+The results of the study are quite clear: data center integration is less of a spike in employment and taxes and more of a transfer. There is an increase in the public budget for use by essential resources like schools, but they carry electric costs for residents, and the expected employment benefits last minimally. This provides tremendous evidence for the mentioned counties. However, this is not the end of the question, as our study has limits. For example, our cases are from unique locations and times, which didn’t allow us to compare the four outcomes in one model. We can safely conclude, however, that counties should not only ascertain whether these centers provide lasting employment but also how they can best distribute the increased tax revenue and infrastructure expenses to provide equitable societal benefits.
