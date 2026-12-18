@@ -1,0 +1,504 @@
+---
+title: "Do Data Centers Raise Local Jobs and Pay? Evidence from Four Recent Openings"
+author: "Manit Chugh"
+date: 17-12-2026
+format:
+  html:
+    toc: true
+    code-fold: true
+    code-tools: true
+    embed-resources: true
+    theme: cosmo
+execute:
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+packages <- c("tidyverse", "gt", "scales", "jsonlite")
+missing_pkgs <- setdiff(packages, rownames(installed.packages()))
+if (length(missing_pkgs)) install.packages(missing_pkgs, repos = "https://cloud.r-project.org")
+invisible(lapply(packages, library, character.only = TRUE))
+
+# BLS asks automated clients to identify themselves.
+options(HTTPUserAgent = "Mozilla/5.0 (STA9750 course project; github.com/manitchugh)",
+        timeout = 300)
+
+theme_set(theme_minimal(base_size = 13))
+pal <- c(navy = "#00507A", green = "#5B9F1E", amber = "#D98E04",
+         purple = "#8E44AD", grey = "#BBBBBB")
+
+# Small formatting helpers used by the inline results in the text.
+fmt_int <- function(x) format(x, big.mark = ",")
+pct1    <- function(x) sprintf("%+.1f%%", 100 * x)
+```
+
+::: {.callout-note}
+## Short answer
+In the four recent openings I can follow, private employment and average pay do not move by more than normal county-to-county variation after a data center opens. One county later sits above the normal range but was already outgrowing its peers before opening, and one shows a short dip. That fits the idea of modest, uneven local job effects, but four counties cannot rule out small effects.
+:::
+
+## 1. Question and motivation
+
+My team asks one overarching question (OQ): *when a large data center opens in a county, what happens to local utility prices, employment, real estate, and tax revenue?* Each of us took one specific question (SQ). Mine is about work:
+
+> **Do counties that host a large data center see lasting gains in private employment and average pay, and do more recent openings differ from earlier ones?**
+
+This matters because job creation is the benefit most often promised when communities are asked to host a data center, often alongside tax incentives. Good Jobs First reported in 2016 that data centers employ only about 30 to 50 permanent workers each, so the promise deserves a test ([SiliconANGLE summary of Good Jobs First, 2016](https://siliconangle.com/?p=300401)).
+
+The closest prior work is a Brookings brief by Bahar and Wright ([Brookings](https://www.brookings.edu/articles/new-evidence-on-data-center-employment-effects/)). They study 93 counties that received a first large data center between 2008 and 2024, with about 3,000 never-treated counties as controls and a synthetic control method. They find total private employment rising by roughly 4 to 5 percent over five to six years, with larger information-sector gains only where several facilities cluster. Their key warning is that data-center counties were already growing faster before facilities arrived, so naive comparisons overstate the effect. A 2026 county-level study reported by Fortune finds gains concentrated in metropolitan counties, with negligible job and wage spillovers in less populous ones ([Fortune, 2026](https://fortune.com/2026/07/14/data-centers-urban-rural-jobs-study/)).
+
+My contribution is deliberately modest. I do not claim to fill a large gap. I ask whether *recent* openings in *smaller* counties look like the average in that literature, using only free public data, a transparent design, and placebo-based inference that is easy to audit and rerun.
+
+## 2. Data sources: provenance, structure, and size
+
+**Provenance.** My data come from the Quarterly Census of Employment and Wages (QCEW), published by the Bureau of Labor Statistics (BLS). QCEW is built from the quarterly reports that employers file with state unemployment-insurance (UI) agencies. BLS states that it covers more than 95 percent of U.S. jobs at the county level, by detailed industry ([BLS Handbook of Methods](https://www.bls.gov/opub/hom/cew/design.htm)). It excludes the self-employed, unpaid family workers, and a few other groups.
+
+**Access.** BLS publishes QCEW as open-data CSV "slices", one file per year and industry, at a stable URL pattern. My code downloads these files directly and caches them, so the report rebuilds from scratch on any machine with internet access. My requests for years before 2014 failed through this interface, so the analysis window is 2014 to 2023. Older years exist in BLS's zipped archives, which I did not use here (see Section 8).
+
+**Structure.** Each row is one area, ownership type, industry, and year. I use annual averages for the all-industry total (NAICS 10) and for data processing and hosting (NAICS 518210), restricted to private ownership. The fields I use are annual average employment, average annual pay, and BLS's disclosure code, which marks suppressed cells.
+
+```{r}
+#| label: config
+
+years     <- 2014:2023
+cache_dir <- "data"
+dir.create(cache_dir, showWarnings = FALSE)
+
+# Counties known to host a large data center (used for visibility and trends).
+hosts <- tribble(
+  ~county,              ~fips,
+  "Wasco, OR",          "41065",
+  "Grant, WA",          "53025",
+  "Caldwell, NC",       "37027",
+  "Pottawattamie, IA",  "19155",
+  "Berkeley, SC",       "45015",
+  "Catawba, NC",        "37035",
+  "Crook, OR",          "41013",
+  "Mayes, OK",          "40097",
+  "Rutherford, NC",     "37161",
+  "Laramie, WY",        "56021",
+  "Newton, GA",         "13217",
+  "Valencia, NM",       "35061",
+  "Sarpy, NE",          "31153"
+)
+
+# Openings recent enough to have several pre-opening years inside 2014-2023.
+# Years are first-operational years from industry trackers (not local records).
+events <- tribble(
+  ~county,         ~fips,   ~open_year, ~source,
+  "Valencia, NM",  "35061", 2019,       "Meta Los Lunas, first part opened Feb 2019 (Baxtel)",
+  "Sarpy, NE",     "31153", 2019,       "Meta Papillion campus, first building operational 2019 (Dgtl Infra)",
+  "Newton, GA",    "13217", 2021,       "Meta Newton County campus, 2021 (Dgtl Infra)",
+  "DeKalb, IL",    "17037", 2022,       "Meta DeKalb campus, 2022 (Dgtl Infra)"
+)
+```
+
+```{r}
+#| label: acquire
+
+# Download one QCEW annual-average industry slice (cached on disk).
+get_qcew_slice <- function(year, industry) {
+  path <- file.path(cache_dir, sprintf("qcew_%d_%s.csv", year, industry))
+  if (!file.exists(path)) {
+    url <- sprintf("https://data.bls.gov/cew/data/api/%d/a/industry/%s.csv", year, industry)
+    ok <- tryCatch({ download.file(url, path, mode = "wb", quiet = TRUE); TRUE },
+                   error = function(e) FALSE, warning = function(w) FALSE)
+    if (!ok) { unlink(path); stop("Download failed: ", url) }
+  }
+  read_csv(path, col_types = cols(.default = "c"), progress = FALSE,
+           col_select = any_of(c("area_fips", "own_code", "industry_code", "year",
+                                 "disclosure_code", "annual_avg_emplvl", "avg_annual_pay")))
+}
+
+qcew_total <- map_dfr(years, get_qcew_slice, industry = "10")      # all private industries
+qcew_dc    <- map_dfr(years, get_qcew_slice, industry = "518210")  # data processing / hosting
+```
+
+```{r}
+#| label: clean
+
+# Keep private-sector, five-digit county-level areas; drop state and national totals.
+panel <- qcew_total |>
+  filter(own_code == "5", industry_code == "10",
+         str_detect(area_fips, "^[0-9]{5}$"),
+         !str_detect(area_fips, "000$|999$")) |>
+  transmute(fips = area_fips, year = as.integer(year),
+            emp = as.numeric(annual_avg_emplvl),
+            pay = as.numeric(avg_annual_pay)) |>
+  filter(emp > 0, pay > 0) |>
+  group_by(fips) |>
+  filter(n() == length(years)) |>      # balanced panel: all ten years present
+  ungroup()
+
+n_counties <- n_distinct(panel$fips)
+n_cy       <- nrow(panel)
+n_nonstate <- sum(as.integer(substr(unique(panel$fips), 1, 2)) > 56)
+
+# Comparison group: never-listed counties of similar size (2014 employment between
+# half the smallest host and twice the largest host). Treated and host counties
+# are excluded so they cannot contaminate the comparison average.
+excluded   <- union(hosts$fips, events$fips)
+size_2014  <- panel |> filter(year == 2014) |> select(fips, emp_2014 = emp)
+host_range <- size_2014 |> filter(fips %in% hosts$fips) |> pull(emp_2014) |> range()
+similar    <- size_2014 |>
+  filter(!fips %in% excluded,
+         emp_2014 >= 0.5 * host_range[1], emp_2014 <= 2 * host_range[2]) |>
+  pull(fips)
+n_similar <- length(similar)
+```
+
+The cleaned panel has **`r fmt_int(n_counties)` county-level areas** observed in every year, or **`r fmt_int(n_cy)` county-years**. My filter keeps all five-digit county codes, which includes `r n_nonstate` areas outside the 50 states and DC. The comparison group has **`r fmt_int(n_similar)` similar-sized counties**.
+
+## 3. Data quality: sampling and recording
+
+### Sampling quality
+
+QCEW is close to a census of payroll jobs, so classic sampling error is not the main concern. BLS reports unit response rates around 96 percent for employment, with non-reporting concentrated among smaller establishments ([BLS Handbook of Methods](https://www.bls.gov/opub/hom/cew/design.htm)). The sampling problems that matter here are about *my selection*:
+
+- **The host list is not random.** I assembled it from industry trackers. It misses data centers I do not know about, and counties with several facilities or large campuses are likelier to be listed.
+- **The comparison counties may hold unlisted data centers.** That would bias comparisons toward zero.
+- **Hosts are small.** Their median 2014 private employment is `r fmt_int(round(median(size_2014$emp_2014[size_2014$fips %in% hosts$fips])))` jobs, so the results speak to small and mid-sized counties, not metropolitan areas.
+
+### Recording quality: hidden data-center jobs
+
+The biggest recording problem is confidentiality suppression. When an industry has too few employers in a county, BLS withholds the number. I classify every host-county-year for NAICS 518210 as *disclosed*, *suppressed*, or *no record*.
+
+```{r}
+#| label: fig-visibility
+#| fig-cap: "Share of years (2014-2023) in which each host county's data-center industry is visible in QCEW."
+#| fig-height: 5
+
+dc_visible <- qcew_dc |>
+  filter(own_code == "5") |>
+  transmute(fips = area_fips, year = as.integer(year),
+            code = disclosure_code, present = TRUE)
+
+dc_status <- expand_grid(hosts, year = years) |>
+  left_join(dc_visible, by = c("fips", "year")) |>
+  mutate(status = case_when(is.na(present) ~ "No record",
+                            code %in% "N"  ~ "Suppressed",
+                            TRUE           ~ "Disclosed"),
+         status = factor(status, levels = c("Disclosed", "Suppressed", "No record")),
+         county = factor(county, levels = rev(hosts$county)))
+
+hidden_pct <- round(100 * mean(dc_status$status != "Disclosed"))
+n_never <- dc_status |>
+  group_by(fips) |>
+  summarise(never = all(status != "Disclosed"), .groups = "drop") |>
+  summarise(n = sum(never)) |> pull(n)
+
+ggplot(dc_status, aes(y = county, fill = status)) +
+  geom_bar(position = "fill") +
+  scale_x_continuous(labels = percent_format()) +
+  scale_fill_manual(values = c(Disclosed = pal[["green"]], Suppressed = pal[["navy"]],
+                               `No record` = pal[["grey"]])) +
+  labs(x = NULL, y = NULL, fill = NULL, caption = "Source: BLS QCEW, NAICS 518210.") +
+  theme(legend.position = "bottom")
+```
+
+In **`r hidden_pct` percent** of host county-years the data-center industry is not visible, and in **`r n_never` of the `r nrow(hosts)` host counties** it is never disclosed in any year. I therefore cannot count data-center jobs directly. My workaround is to study *total* private employment and pay in the county, which BLS does publish. The trade-off is that the outcome mixes data-center jobs with everything else that happens locally.
+
+### Internal consistency and cross-checks
+
+A second check asks whether the series look well recorded. I flag any county-year in which private employment changes by more than 25 percent in a single year.
+
+```{r}
+#| label: consistency
+
+swings <- panel |>
+  arrange(fips, year) |>
+  group_by(fips) |>
+  mutate(change = emp / lag(emp) - 1) |>
+  ungroup() |>
+  filter(!is.na(change))
+
+swing_all  <- mean(abs(swings$change) > 0.25)
+swing_host <- swings |> filter(fips %in% hosts$fips) |>
+  summarise(n = sum(abs(change) > 0.25), total = n())
+```
+
+Across all counties, `r sprintf("%.1f", 100 * swing_all)` percent of county-years show such a swing. Among host counties it is `r swing_host$n` of `r swing_host$total`. I treat large swings as noise that the placebo design absorbs, not as errors to delete.
+
+As an independent check, I compare QCEW employment with Census County Business Patterns (CBP), a different source built from business registers and survey data. The two measure slightly different things (mid-March employment versus an annual average, with different industry coverage), so I do not expect identical values. I check whether they *track each other* across counties.
+
+```{r}
+#| label: census-crosscheck
+
+# Pull CBP county employment from the Census API; skip any year that fails.
+fetch_cbp <- function(year) {
+  naics_var <- if (year <= 2016) "NAICS2012" else if (year <= 2022) "NAICS2017" else "NAICS2022"
+  url <- sprintf("https://api.census.gov/data/%d/cbp?get=EMP&for=county:*&in=state:*&%s=00",
+                 year, naics_var)
+  # Optional: a free key (api.census.gov/data/key_signup.html) avoids rate limits on shared
+  # networks. Set it once with Sys.setenv(CENSUS_API_KEY = "your-key") before rendering.
+  census_key <- Sys.getenv("CENSUS_API_KEY")
+  if (nzchar(census_key)) url <- paste0(url, "&key=", census_key)
+  tmp <- tempfile(fileext = ".json")
+  # Any failure (download, non-JSON error page, unexpected columns) skips that year.
+  tryCatch({
+    download.file(url, tmp, mode = "wb", quiet = TRUE)
+    m <- jsonlite::fromJSON(tmp)
+    colnames(m) <- m[1, ]
+    as_tibble(m[-1, , drop = FALSE]) |>
+      transmute(fips = paste0(state, county), year = year, emp_cbp = as.numeric(EMP))
+  }, error = function(e) NULL, warning = function(w) NULL)
+}
+
+cbp <- map_dfr(years, fetch_cbp)
+
+cmp <- if (nrow(cbp) > 0) {
+  inner_join(select(panel, fips, year, emp_qcew = emp), cbp, by = c("fips", "year")) |>
+    filter(emp_qcew > 0, emp_cbp > 0)
+} else NULL
+
+n_cmp     <- if (!is.null(cmp)) fmt_int(nrow(cmp)) else "0"
+cor_val   <- if (!is.null(cmp)) sprintf("%.3f", cor(log(cmp$emp_qcew), log(cmp$emp_cbp))) else "not available"
+ratio_val <- if (!is.null(cmp)) sprintf("%.2f", median(cmp$emp_cbp / cmp$emp_qcew)) else "not available"
+
+cmp_sentence <- if (!is.null(cmp)) {
+  sprintf(paste("Across %s matched county-years, the correlation between the logs of QCEW and CBP",
+                "employment is **%s**, and the median CBP-to-QCEW ratio is **%s**. A high correlation",
+                "means the two sources agree on which counties are large and how they change, which",
+                "supports using QCEW for county totals."), n_cmp, cor_val, ratio_val)
+} else {
+  paste("In this run the Census request returned no usable data, so the cross-source comparison is",
+        "not available. Rerunning with a free Census API key (see the note in the code above) restores it.")
+}
+```
+
+`r cmp_sentence`
+
+## 4. Exploratory analysis
+
+```{r}
+#| label: host-table
+
+host_tbl <- panel |>
+  filter(fips %in% hosts$fips) |>
+  group_by(fips) |>
+  summarise(jobs_2014 = emp[year == 2014], jobs_2023 = emp[year == 2023], .groups = "drop") |>
+  mutate(growth = jobs_2023 / jobs_2014 - 1) |>
+  left_join(dc_status |> group_by(fips) |>
+              summarise(visible = mean(status == "Disclosed"), .groups = "drop"),
+            by = "fips") |>
+  left_join(hosts, by = "fips") |>
+  arrange(desc(growth)) |>
+  select(county, jobs_2014, jobs_2023, growth, visible)
+
+host_tbl |>
+  gt() |>
+  fmt_number(c(jobs_2014, jobs_2023), decimals = 0) |>
+  fmt_percent(c(growth, visible), decimals = 0) |>
+  cols_label(county = "Host county", jobs_2014 = "Private jobs, 2014",
+             jobs_2023 = "Private jobs, 2023", growth = "Growth",
+             visible = "Years data-center industry visible") |>
+  tab_caption("Table 1. Host counties: size, growth, and data visibility.")
+```
+
+```{r}
+#| label: fig-trend
+#| fig-cap: "Average private employment, indexed to 2014 = 100."
+#| fig-height: 4.5
+
+trend <- panel |>
+  mutate(group = case_when(fips %in% hosts$fips ~ "Host counties",
+                           fips %in% similar    ~ "Similar counties")) |>
+  filter(!is.na(group)) |>
+  group_by(fips) |>
+  mutate(index = 100 * emp / emp[year == 2014]) |>
+  group_by(group, year) |>
+  summarise(index = mean(index), .groups = "drop")
+
+end_idx <- trend |> filter(year == 2023) |> select(group, index) |> deframe()
+
+ggplot(trend, aes(year, index, color = group)) +
+  geom_line(linewidth = 1.3) + geom_point(size = 2.5) +
+  scale_x_continuous(breaks = years) +
+  scale_color_manual(values = c(`Host counties` = pal[["navy"]],
+                                `Similar counties` = pal[["green"]])) +
+  labs(x = NULL, y = "Employment index (2014 = 100)", color = NULL,
+       caption = "Source: BLS QCEW. Descriptive only.") +
+  theme(legend.position = "bottom")
+```
+
+Three patterns shape the rest of the analysis. First, host counties grew faster: by 2023 the host average index was `r sprintf("%.0f", end_idx[["Host counties"]])` versus `r sprintf("%.0f", end_idx[["Similar counties"]])` for similar counties. Second, both groups dip in 2020 and recover, so COVID is a shock everyone shares, but it is large enough to contaminate any base year near 2020. Third, host counties differ widely from each other in growth and in how visible their data-center industry is (Table 1).
+
+The gap in the figure cannot be read as a data-center effect. Most hosts opened before 2014, so I cannot see their pre-opening trends, and counties that attract data centers may simply have been growing already. That is exactly the concern Bahar and Wright raise ([Brookings](https://www.brookings.edu/articles/new-evidence-on-data-center-employment-effects/)). It motivates the event design below, which can examine the years *before* an opening.
+
+## 5. Method: event gaps with a placebo test
+
+I use the four recent openings (2019 to 2022), the only ones with several pre-opening years inside my 2014 start date.
+
+1. Take the log of the outcome (private jobs or average pay).
+2. Subtract its value in the year *before* opening, so every line starts at zero one year before.
+3. Subtract the same change in the *average similar county*. This removes shocks everyone shares, such as COVID, inflation in pay, and national hiring waves.
+
+The result is a "gap": how much more (or less) the county has changed than similar counties since the year before opening. A gap of 5 percent means the county's outcome rose about 5 percent more than the comparison average.
+
+To judge whether a gap is unusual I use a **placebo (permutation-style) test**. I compute the same gap for *every similar county*, pretending it opened in the same year. These counties have no known data center, so their gaps show how large gaps get by chance. The gray band in the figures is the middle 80 percent of those placebo gaps. A treated county's p-value is the share of placebo counties whose average gap is at least as large in absolute value. Small values mean the county is unusual relative to normal variation.
+
+I run the same test on the *pre-opening* years (four to two years before opening). A county that is already unusual before opening was changing for reasons unrelated to the data center, which weakens any post-opening story.
+
+```{r}
+#| label: analysis
+
+# Event gaps and placebo tests for one outcome ("emp" or "pay").
+analyze <- function(panel, outcome, similar, events) {
+  wide <- panel |>
+    transmute(fips, year, ly = log(.data[[outcome]])) |>
+    pivot_wider(names_from = year, values_from = ly)
+  M <- as.matrix(select(wide, -fips))
+  rownames(M) <- wide$fips
+  yrs  <- as.integer(colnames(M))
+  ctrl <- colMeans(M[rownames(M) %in% similar, , drop = FALSE])  # mean log outcome, similar counties
+
+  long_gaps <- function(open_year) {
+    b <- which(yrs == open_year - 1)                       # base year = year before opening
+    G <- sweep(M, 1, M[, b], "-")                          # change since base year, each county
+    G <- sweep(G, 2, ctrl - ctrl[b], "-")                  # minus change in similar counties
+    as_tibble(G, rownames = "fips") |>
+      pivot_longer(-fips, names_to = "year", values_to = "gap") |>
+      mutate(year = as.integer(year), open_year = open_year, e = year - open_year)
+  }
+
+  all_gaps <- map_dfr(unique(events$open_year), long_gaps)
+  placebo  <- all_gaps |> filter(fips %in% similar)
+  treated  <- events |> left_join(all_gaps, by = c("fips", "open_year"))
+
+  band <- placebo |>
+    group_by(e) |>
+    summarise(lo = quantile(gap, 0.1), hi = quantile(gap, 0.9), .groups = "drop")
+
+  gap_stats <- function(d) {
+    d |> group_by(fips, open_year) |>
+      summarise(pre  = mean(gap[e >= -5 & e <= -2]),   # pre-opening gap
+                post = mean(gap[e >= 0]),              # average post-opening gap
+                .groups = "drop")
+  }
+  plac_stats <- gap_stats(placebo)
+  tests <- gap_stats(treated) |>
+    mutate(p_pre  = map2_dbl(open_year, pre,  \(oy, x)
+                     mean(abs(plac_stats$pre[plac_stats$open_year == oy])  >= abs(x), na.rm = TRUE)),
+           p_post = map2_dbl(open_year, post, \(oy, x)
+                     mean(abs(plac_stats$post[plac_stats$open_year == oy]) >= abs(x), na.rm = TRUE))) |>
+    left_join(select(events, fips, county), by = "fips")
+
+  list(treated = treated, band = band, tests = tests,
+       n_placebo = n_distinct(placebo$fips))
+}
+
+plot_gap <- function(res, ylab) {
+  tr   <- filter(res$treated, e >= -5, e <= 4)
+  band <- filter(res$band,    e >= -5, e <= 4)
+  ggplot() +
+    geom_ribbon(data = band, aes(e, ymin = lo, ymax = hi), fill = "grey85") +
+    geom_hline(yintercept = 0, color = "grey40") +
+    geom_vline(xintercept = -0.5, linetype = "dashed") +
+    geom_line(data = tr, aes(e, gap, color = county), linewidth = 1.2) +
+    geom_point(data = tr, aes(e, gap, color = county), size = 2.5) +
+    scale_y_continuous(labels = percent_format(accuracy = 1)) +
+    scale_x_continuous(breaks = -5:4) +
+    scale_color_manual(values = unname(pal[c("navy", "green", "amber", "purple")])) +
+    labs(x = "Years since first data center opened", y = ylab, color = NULL,
+         caption = "Gray band: middle 80% of similar counties. Source: BLS QCEW.") +
+    theme(legend.position = "bottom")
+}
+
+tests_table <- function(res, caption) {
+  res$tests |>
+    transmute(county, open_year, pre_gap = exp(pre) - 1, p_pre,
+              post_gap = exp(post) - 1, p_post) |>
+    arrange(open_year, county) |>
+    gt() |>
+    fmt_percent(c(pre_gap, post_gap), decimals = 1) |>
+    fmt_number(c(p_pre, p_post), decimals = 2) |>
+    cols_label(county = "County", open_year = "Opened",
+               pre_gap = "Gap before", p_pre = "p (before)",
+               post_gap = "Gap after", p_post = "p (after)") |>
+    tab_caption(caption)
+}
+
+# Helpers for inline results.
+get_stat <- function(res, cty, col) res$tests |> filter(county == cty) |> pull(col)
+gap_txt  <- function(res, cty, col) pct1(exp(get_stat(res, cty, col)) - 1)
+p_txt    <- function(res, cty, col) sprintf("%.2f", get_stat(res, cty, col))
+
+res_emp <- analyze(panel, "emp", similar, events)
+res_pay <- analyze(panel, "pay", similar, events)
+```
+
+## 6. Results
+
+### Employment
+
+```{r}
+#| label: fig-emp
+#| fig-cap: "Private employment gap relative to similar counties around each opening."
+#| fig-height: 5
+plot_gap(res_emp, "Employment gap vs. similar counties")
+```
+
+```{r}
+#| label: emp-table
+tests_table(res_emp, "Table 2. Average private-employment gaps before and after opening.")
+```
+
+Each comparison uses `r fmt_int(res_emp$n_placebo)` similar counties as placebos. The figure shows no common jump after opening.
+
+- **Sarpy, NE and DeKalb, IL** stay inside the gray band. Sarpy's average post-opening gap is `r gap_txt(res_emp, "Sarpy, NE", "post")` (p = `r p_txt(res_emp, "Sarpy, NE", "p_post")`) and DeKalb's is `r gap_txt(res_emp, "DeKalb, IL", "post")` (p = `r p_txt(res_emp, "DeKalb, IL", "p_post")`).
+- **Newton, GA** falls below the band in the first two years after opening, with an average post-opening gap of `r gap_txt(res_emp, "Newton, GA", "post")` (p = `r p_txt(res_emp, "Newton, GA", "p_post")`). Its sign is opposite to the data-center-jobs story, and the cause is unknown.
+- **Valencia, NM** rises above the band from the second year, with an average post-opening gap of `r gap_txt(res_emp, "Valencia, NM", "post")` (p = `r p_txt(res_emp, "Valencia, NM", "p_post")`). But Valencia was already changing before opening: its average gap in the pre-opening window is `r gap_txt(res_emp, "Valencia, NM", "pre")` (p = `r p_txt(res_emp, "Valencia, NM", "p_pre")`), so it was outgrowing similar counties for years first. I cannot credit the opening for that gain.
+
+### Pay
+
+```{r}
+#| label: fig-pay
+#| fig-cap: "Average annual pay gap relative to similar counties around each opening (nominal dollars)."
+#| fig-height: 5
+plot_gap(res_pay, "Pay gap vs. similar counties")
+```
+
+```{r}
+#| label: pay-table
+tests_table(res_pay, "Table 3. Average annual pay gaps before and after opening.")
+```
+
+Pay tells a quieter story. All four counties stay inside the normal range after opening. Valencia shows a similar pre-opening catch-up in pay (average gap before opening of `r gap_txt(res_pay, "Valencia, NM", "pre")`), so its pay path also pre-dates the facility. Because pay is nominal and the comparison average removes shared inflation, a county-specific rise in pay would show up as a positive gap, and I do not see a consistent one.
+
+### Do later openings differ?
+
+The two 2019 openings (Valencia, Sarpy) look somewhat stronger on jobs than the two 2021 to 2022 openings (Newton, DeKalb). That is the direction one would expect if newer, more capital-intensive facilities create fewer local jobs. But this rests on two counties per group, one of which (Valencia) was already outgrowing peers, so I treat it as a hypothesis only. I also avoid calling the 2021 to 2022 openings "AI-era": most of the AI-driven build-out comes after my data end in 2023.
+
+## 7. Limitations and robustness
+
+- **Small sample.** Four counties cannot detect small effects, and with four tests, one "unusual" p-value would not be surprising by chance.
+- **Pre-existing trends.** Counties are chosen for power, land, and incentives, not at random. Valencia shows the problem directly. Passing the pre-opening check is necessary for a causal reading, not sufficient.
+- **Total county outcomes.** The gap includes data-center jobs, supplier and service jobs, construction work on the facility, and any unrelated local shock. I cannot separate them, so I describe results as *associations*.
+- **COVID and base years.** For 2021 and 2022 openings, the pre-opening window includes 2020. The comparison average absorbs shared shocks, but not county-specific pandemic effects.
+- **Nominal pay.** Pay is not inflation-adjusted. Subtracting the comparison average removes shared inflation, but not local cost-of-living differences.
+- **Opening years.** I took them from industry trackers, not local records. A one-year error would shift a county's event window.
+
+## 8. Connection to the overarching question
+
+Taken alone, my result is that **I find no clear lasting gain in jobs or pay beyond normal variation** in these four counties. Jobs are the benefit most often promised, so that matters for the OQ. My teammates' sections point to other margins. Liz finds mixed housing results, with a growing negative difference for zip codes within five miles of data centers relative to those farther away. Bernard finds that residential electricity bills rise as ratepayers absorb a large share of grid-upgrade costs. Alexis finds that data centers can generate substantial property tax revenue, though how much a county keeps depends on local rates and revenue sharing.
+
+Together, these suggest a pattern, and I stress that it is a synthesis, not something any of us tested directly. The clearest local gains appear as tax revenue, while the clearest costs fall on residents through utility bills and possibly housing. Local jobs, the benefit usually promised, are the weakest result. For a community, the question may be less whether a data center creates jobs than how its tax revenue and infrastructure costs are shared.
+
+## 9. Next steps
+
+- **More openings.** Pull BLS's zipped archives for pre-2014 years so that openings from roughly 2008 to 2018 have real pre-opening windows, and add counties beyond one operator.
+- **Stronger estimators.** With more treated counties, use a staggered-adoption estimator or synthetic control, as in the literature.
+- **Splits that matter.** Compare metropolitan and rural counties and single-facility versus clustered counties, which the literature suggests drive results.
+- **Inflation and sectors.** Adjust pay for inflation and study construction and information jobs.
+
+## References {.unnumbered}
+
+- U.S. Bureau of Labor Statistics. [Handbook of Methods: Quarterly Census of Employment and Wages, Design](https://www.bls.gov/opub/hom/cew/design.htm).
+- Bahar, D., and G. Wright. [New evidence on data center employment effects](https://www.brookings.edu/articles/new-evidence-on-data-center-employment-effects/). Brookings.
+- [Data centers boost jobs 4% in cities and rural economies barely feel a dent, study shows](https://fortune.com/2026/07/14/data-centers-urban-rural-jobs-study/). *Fortune*, July 14, 2026.
+- SiliconANGLE. [Report: Government subsidies to attract data centers aren't worth it](https://siliconangle.com/?p=300401) (summarizing Good Jobs First, *Money Lost to the Cloud*), October 11, 2016.
+- Opening years: Baxtel (Meta Los Lunas campus); Dgtl Infra (Meta data center locations). Employment cross-check: U.S. Census Bureau, County Business Patterns API.
